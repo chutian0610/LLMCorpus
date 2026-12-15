@@ -10,9 +10,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
     CandidatePromotionRequest, CandidateRelationshipPromotionRequest, Config, ExtractionService,
-    GraphRequest, HumanEditService, KnowledgeIndex, OpenAiCompatibleModelClient, ProposalError,
-    ProposalKind, ProposalService, ProposalStatus, RawIngestionService, ReadingService,
-    RuntimeStore, SearchQuery, Sensitivity, build_graph,
+    GraphRequest, HumanEditService, KnowledgeIndex, OpenAiCompatibleModelClient,
+    OpenAiCompatibleQueryModelClient, ProposalError, ProposalKind, ProposalService, ProposalStatus,
+    QueryRequest, QueryService, RawIngestionService, ReadingService, RuntimeStore, SearchQuery,
+    Sensitivity, build_graph,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +36,7 @@ pub struct AppState {
     reading: Arc<ReadingService>,
     knowledge: Arc<KnowledgeIndex>,
     edits: Arc<HumanEditService>,
+    query: Arc<QueryService>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +95,26 @@ pub struct GraphParameters {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct QueryFilters {
+    pub max_sensitivity: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct QueryLimits {
+    pub search_results: Option<u32>,
+    pub max_tool_calls: Option<u32>,
+    pub max_output_tokens: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StartQueryRequest {
+    pub query: String,
+    pub session_id: Option<String>,
+    pub filters: Option<QueryFilters>,
+    pub limits: Option<QueryLimits>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct CreateRelationshipProposalRequest {
     pub candidate_relationship_id: String,
     pub reason: Option<String>,
@@ -147,7 +169,16 @@ pub fn create_router(
         config.clone(),
         store.clone(),
     ));
-    create_router_with_extraction(
+    let query = Arc::new(
+        QueryService::new(
+            repository.clone(),
+            config.clone(),
+            store.clone(),
+            Arc::new(OpenAiCompatibleQueryModelClient::new(&config)),
+        )
+        .expect("query service construction is valid"),
+    );
+    create_router_with_query(
         config,
         repository,
         token,
@@ -155,6 +186,7 @@ pub fn create_router(
         ingestion,
         extraction,
         proposal_service,
+        query,
     )
 }
 
@@ -166,6 +198,38 @@ pub fn create_router_with_extraction(
     ingestion: Arc<RawIngestionService>,
     extraction: Arc<ExtractionService>,
     proposal_service: Arc<ProposalService>,
+) -> Router {
+    let repository = repository.into();
+    let query = Arc::new(
+        QueryService::new(
+            repository.clone(),
+            config.clone(),
+            store.clone(),
+            Arc::new(OpenAiCompatibleQueryModelClient::new(&config)),
+        )
+        .expect("query service construction is valid"),
+    );
+    create_router_with_query(
+        config,
+        repository,
+        token,
+        store,
+        ingestion,
+        extraction,
+        proposal_service,
+        query,
+    )
+}
+
+pub fn create_router_with_query(
+    config: Config,
+    repository: impl Into<PathBuf>,
+    token: impl Into<String>,
+    store: RuntimeStore,
+    ingestion: Arc<RawIngestionService>,
+    extraction: Arc<ExtractionService>,
+    proposal_service: Arc<ProposalService>,
+    query: Arc<QueryService>,
 ) -> Router {
     let repository = repository.into();
     let reading = Arc::new(ReadingService::new(repository.clone(), store.clone()));
@@ -186,6 +250,7 @@ pub fn create_router_with_extraction(
         reading,
         knowledge,
         edits,
+        query,
     };
     let api = Router::new()
         .route("/api/v1/status", get(status))
@@ -230,6 +295,8 @@ pub fn create_router_with_extraction(
         )
         .route("/api/v1/relationships", get(relationships))
         .route("/api/v1/graph", get(graph))
+        .route("/api/v1/query", post(start_query))
+        .route("/api/v1/query/runs/{run_id}", get(query_run))
         .route("/api/v1/openapi.json", get(openapi))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -679,6 +746,98 @@ async fn graph(
         ),
         Err(error) => error_response(
             "GRAPH_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn start_query(
+    State(state): State<AppState>,
+    Json(request): Json<StartQueryRequest>,
+) -> Response {
+    if request.query.trim().is_empty() {
+        return error_response(
+            "QUERY_REQUIRED",
+            "query cannot be empty",
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let max_sensitivity = request
+        .filters
+        .as_ref()
+        .and_then(|filters| filters.max_sensitivity.as_deref());
+    let max_sensitivity = match max_sensitivity {
+        Some(value) => match parse_sensitivity(value) {
+            Ok(sensitivity) => sensitivity,
+            Err(unknown) => {
+                return error_response(
+                    "INVALID_SENSITIVITY",
+                    &format!("unknown sensitivity: {unknown}"),
+                    StatusCode::BAD_REQUEST,
+                );
+            }
+        },
+        None => state.config.sensitivity.max_searchable,
+    };
+    let invalid_limit = request.limits.as_ref().is_some_and(|limits| {
+        limits.search_results == Some(0)
+            || limits.max_tool_calls == Some(0)
+            || limits.max_output_tokens == Some(0)
+    });
+    if invalid_limit {
+        return error_response(
+            "INVALID_QUERY_LIMIT",
+            "query limits must be greater than zero",
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let mut query_request = QueryRequest::new(request.query, request.session_id);
+    query_request.max_sensitivity = max_sensitivity;
+    query_request.max_tool_calls = request
+        .limits
+        .as_ref()
+        .and_then(|limits| limits.max_tool_calls);
+    query_request.max_search_results = request
+        .limits
+        .as_ref()
+        .and_then(|limits| limits.search_results);
+    query_request.max_output_tokens = request
+        .limits
+        .as_ref()
+        .and_then(|limits| limits.max_output_tokens);
+    match state.query.run(query_request).await {
+        Ok(record) => envelope(
+            json!({
+                "data": serde_json::to_value(record).unwrap_or(Value::Null),
+                "error": Value::Null
+            }),
+            StatusCode::CREATED,
+        ),
+        Err(error) => error_response(
+            "QUERY_FAILED",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn query_run(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
+    match state.store.get_query_run(&run_id) {
+        Ok(Some(record)) => envelope(
+            json!({
+                "data": serde_json::to_value(record).unwrap_or(Value::Null),
+                "error": Value::Null
+            }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "QUERY_RUN_NOT_FOUND",
+            "Query Run does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "QUERY_RUN_UNAVAILABLE",
             &error.to_string(),
             StatusCode::INTERNAL_SERVER_ERROR,
         ),

@@ -66,7 +66,7 @@ impl SearchQuery {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
     pub object_id: String,
     pub object_type: String,
@@ -82,7 +82,7 @@ pub struct SearchHit {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchGroup {
     pub group_id: String,
     pub page_id: Option<String>,
@@ -92,7 +92,7 @@ pub struct SearchGroup {
     pub hits: Vec<SearchHit>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResults {
     pub query: String,
     pub total: usize,

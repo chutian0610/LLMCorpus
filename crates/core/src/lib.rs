@@ -9,6 +9,7 @@ pub mod knowledge_index;
 pub mod markdown;
 pub mod proposal_index;
 pub mod proposals;
+pub mod query;
 pub mod reading;
 pub mod relationship_index;
 pub mod relationships;
@@ -47,6 +48,10 @@ pub use proposals::{
     ProposalApplicationOutcome, ProposalDocument, ProposalError, ProposalFrontmatter, ProposalKind,
     ProposalRecord, ProposalService, ProposalStatus, ProposalTarget, ProposalView,
 };
+pub use query::{
+    OpenAiCompatibleQueryModelClient, QueryModelClient, QueryModelResponse, QueryRequest,
+    QueryService, QueryTool, ToolExecution,
+};
 pub use reading::{
     AssertionView, CandidateRelationshipSummary, ChunkLineage, ChunkView, CitationAnchor,
     ObjectView, PageView, RawManifestSummary, ReadingService, SourceView,
@@ -59,6 +64,7 @@ pub use relationships::{
     render_relationship, validate_relation_type,
 };
 pub use repo::{ConfigError, api_token_path, generate_api_token, initialize_repository};
+pub use runtime::QueryTokenUsage;
 pub use runtime::{DaemonLock, RawOrigin, RawRecord, RuntimeStatus, RuntimeStore};
 pub use search::{
     DEFAULT_SEARCH_STATUSES, SearchDocument, SearchGroup, SearchHit, SearchQuery, SearchResults,

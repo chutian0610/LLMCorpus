@@ -185,6 +185,7 @@ pub struct ObjectView {
     pub chunk: Option<ChunkView>,
 }
 
+#[derive(Clone)]
 pub struct ReadingService {
     repository: PathBuf,
     store: RuntimeStore,

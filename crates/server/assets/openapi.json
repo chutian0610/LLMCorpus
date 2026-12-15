@@ -548,6 +548,72 @@
           "500": {"$ref": "#/components/responses/InternalServerError"}
         }
       }
+    },
+    "/api/v1/query": {
+      "post": {
+        "operationId": "startQuery",
+        "summary": "Start a bounded governed evidence query",
+        "security": [{"bearerAuth": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["query"],
+                "properties": {
+                  "query": {"type": "string", "minLength": 1},
+                  "session_id": {"type": ["string", "null"]},
+                  "filters": {
+                    "type": "object",
+                    "properties": {
+                      "max_sensitivity": {
+                        "type": "string",
+                        "enum": ["local-only", "private", "public"]
+                      }
+                    }
+                  },
+                  "limits": {
+                    "type": "object",
+                    "properties": {
+                      "search_results": {"type": "integer", "minimum": 1},
+                      "max_tool_calls": {"type": "integer", "minimum": 1},
+                      "max_output_tokens": {"type": "integer", "minimum": 1}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {"description": "The completed Query Run"},
+          "400": {"description": "The query or a limit is invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/query/runs/{run_id}": {
+      "get": {
+        "operationId": "getQueryRun",
+        "summary": "Read a Query Run, citations, audit summary, token usage, and evidence state",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The Query Run"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
     }
   },
   "components": {

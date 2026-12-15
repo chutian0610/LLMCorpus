@@ -7,11 +7,13 @@ use axum::{
 use llmcorpus_core::{
     AssertionBlock, ChunkSetManifest, Config, ExtractionService, IngestionModelClient,
     MemoryStorage, ModelCompletionRequest, ModelCompletionResponse, ModelUsage, ProposalService,
-    RawBlobStorage, RawIngestionService, RawOrigin, RawRecord, RuntimeStore, SourceRecord,
-    StableId, WikiPageDocument, WikiPageSource, initialize_repository, render_source_page,
-    render_wiki_page,
+    QueryModelClient, QueryModelResponse, QueryService, QueryTokenUsage, RawBlobStorage,
+    RawIngestionService, RawOrigin, RawRecord, RuntimeStore, SourceRecord, StableId,
+    WikiPageDocument, WikiPageSource, initialize_repository, render_source_page, render_wiki_page,
 };
-use llmcorpus_server::{AUTHORIZATION_PREFIX, create_router_with_extraction};
+use llmcorpus_server::{
+    AUTHORIZATION_PREFIX, create_router_with_extraction, create_router_with_query,
+};
 use serde_json::Value;
 use tempfile::TempDir;
 use tower::ServiceExt;
@@ -30,6 +32,31 @@ impl IngestionModelClient for TestModelClient {
                 prompt_tokens: 1,
                 completion_tokens: 1,
                 total_tokens: 2,
+            },
+        })
+    }
+}
+
+struct TestQueryModelClient {
+    observed_output_limit: Arc<std::sync::atomic::AtomicU32>,
+}
+
+#[async_trait::async_trait]
+impl QueryModelClient for TestQueryModelClient {
+    async fn complete(
+        &self,
+        _prompt: &str,
+        max_output_tokens: u32,
+    ) -> Result<QueryModelResponse, anyhow::Error> {
+        self.observed_output_limit
+            .store(max_output_tokens, std::sync::atomic::Ordering::SeqCst);
+        Ok(QueryModelResponse {
+            answer_markdown: "The governed evidence supports the answer.".to_string(),
+            citation_ids: vec![1],
+            usage: QueryTokenUsage {
+                prompt_tokens: 5,
+                completion_tokens: 2,
+                total_tokens: 7,
             },
         })
     }
@@ -193,6 +220,50 @@ fn app(system: &TestSystem, token: &str) -> axum::Router {
             system.config.clone(),
             system.store.clone(),
         )),
+    )
+}
+
+fn query_app(
+    system: &TestSystem,
+    token: &str,
+    observed_output_limit: Arc<std::sync::atomic::AtomicU32>,
+) -> axum::Router {
+    let storage: Arc<dyn RawBlobStorage> = Arc::new(MemoryStorage::new());
+    let ingestion = Arc::new(RawIngestionService::new(
+        system.repository.clone(),
+        system.config.clone(),
+        system.store.clone(),
+        storage,
+    ));
+    let query = Arc::new(
+        QueryService::new(
+            system.repository.clone(),
+            system.config.clone(),
+            system.store.clone(),
+            Arc::new(TestQueryModelClient {
+                observed_output_limit,
+            }),
+        )
+        .unwrap(),
+    );
+    create_router_with_query(
+        system.config.clone(),
+        system.repository.clone(),
+        token.to_string(),
+        system.store.clone(),
+        ingestion,
+        Arc::new(ExtractionService::new(
+            system.repository.clone(),
+            system.config.clone(),
+            system.store.clone(),
+            Arc::new(TestModelClient),
+        )),
+        Arc::new(ProposalService::new(
+            system.repository.clone(),
+            system.config.clone(),
+            system.store.clone(),
+        )),
+        query,
     )
 }
 
@@ -396,6 +467,61 @@ async fn the_search_endpoint_reports_missing_queries_and_unknown_objects() {
 }
 
 type RequestResponse = (StatusCode, axum::body::Bytes);
+
+#[tokio::test]
+async fn the_query_endpoint_returns_a_governed_evidence_bundle() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let (_, _, _) = write_corpus(&system, "Raft");
+    let observed_output_limit = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let app = query_app(&system, &token, observed_output_limit.clone());
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+    let response = request(
+        app.clone(),
+        "POST",
+        "/api/v1/query",
+        &token,
+        Some(Json(serde_json::json!({
+            "query": "Raft",
+            "session_id": "session-1",
+            "filters": {"max_sensitivity": "local-only"},
+            "limits": {"search_results": 5, "max_tool_calls": 8, "max_output_tokens": 64}
+        }))),
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::CREATED);
+    let payload: Value = serde_json::from_slice(&response.1).unwrap();
+    let run = &payload["data"];
+    assert_eq!(run["state"], "answered");
+    assert_eq!(run["insufficient_evidence"], false);
+    assert_eq!(run["token_usage"]["total_tokens"], 7);
+    assert_eq!(
+        observed_output_limit.load(std::sync::atomic::Ordering::SeqCst),
+        64
+    );
+    assert_eq!(run["citations"].as_array().unwrap().len(), 1);
+    assert!(run["citations"][0]["original_raw_id"].as_str().is_some());
+    let audits = run["tool_invocations"].as_array().unwrap();
+    assert!(audits.iter().any(|audit| audit["tool_name"] == "search"));
+    assert!(
+        audits
+            .iter()
+            .any(|audit| audit["tool_name"] == "inspect_chunk")
+    );
+    assert!(audits.iter().all(|audit| audit["run_id"] == run["run_id"]));
+
+    let stored = request(
+        app,
+        "GET",
+        &format!("/api/v1/query/runs/{}", run["run_id"].as_str().unwrap()),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(stored.0, StatusCode::OK);
+    let stored: Value = serde_json::from_slice(&stored.1).unwrap();
+    assert_eq!(stored["data"]["run_id"], run["run_id"]);
+}
 
 async fn request(
     app: axum::Router,

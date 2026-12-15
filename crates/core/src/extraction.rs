@@ -59,6 +59,7 @@ pub trait IngestionModelClient: Send + Sync {
     ) -> Result<ModelCompletionResponse, anyhow::Error>;
 }
 
+#[derive(Clone)]
 pub struct OpenAiCompatibleModelClient {
     endpoint: String,
 }

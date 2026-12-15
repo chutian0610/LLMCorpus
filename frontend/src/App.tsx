@@ -260,6 +260,54 @@ type SearchResults = {
   groups: SearchGroup[];
 };
 
+type QueryTokenUsage = {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+};
+
+type QueryCitation = {
+  citation_id: number;
+  assertion_id: string;
+  chunk_id: string;
+  chunk_set_id: string;
+  chunk_sha256: string;
+  source_id: string;
+  original_raw_id: string;
+};
+
+type QueryToolInvocation = {
+  invocation_id: string;
+  run_id: string;
+  sequence_number: number;
+  tool_name: string;
+  grant_id: string;
+  capability: string;
+  authorization_mode: string;
+  state: string;
+  argument_summary: string;
+  result_sha256: string;
+  result_size_bytes: number;
+  duration_ms: number;
+  error: string | null;
+};
+
+type QueryRun = {
+  run_id: string;
+  grant_id: string;
+  state: string;
+  answer_markdown: string | null;
+  insufficient_evidence: boolean;
+  citations: QueryCitation[];
+  evidence_bundle_sha256: string;
+  attempted_retrieval: { object_ids: string[]; session_id: string | null };
+  token_usage: QueryTokenUsage;
+  error: string | null;
+  created_at: string;
+  completed_at: string | null;
+  tool_invocations: QueryToolInvocation[];
+};
+
 type CitationAnchor = {
   chunk_id: string;
   chunk_set_id: string | null;
@@ -469,6 +517,7 @@ export default function App() {
   } | null>(null);
   const [graphRoot, setGraphRoot] = useState("");
   const [submittedGraphRoot, setSubmittedGraphRoot] = useState("");
+  const [queryTerm, setQueryTerm] = useState("");
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
@@ -614,6 +663,20 @@ export default function App() {
     },
     queryKey: ["search", submittedToken, submittedSearch],
     retry: false,
+  });
+  const queryMutation = useMutation({
+    mutationFn: async (): Promise<QueryRun> => {
+      const payload = await fetchEnvelope<QueryRun>(
+        "/api/v1/query",
+        submittedToken,
+        "POST",
+        {
+          query: queryTerm,
+          filters: { max_sensitivity: "local-only" },
+        },
+      );
+      return payload.data as QueryRun;
+    },
   });
   const readQuery = useQuery({
     enabled: selectedObject !== null && submittedToken.length > 0,
@@ -953,6 +1016,89 @@ export default function App() {
             ))}
           </article>
         ))}
+      </section>
+      <section>
+        <h2>Governed answer</h2>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            queryMutation.mutate();
+          }}
+        >
+          <label htmlFor="query-term">Ask governed knowledge</label>
+          <input
+            id="query-term"
+            onChange={(event) => setQueryTerm(event.target.value)}
+            type="search"
+            value={queryTerm}
+          />
+          <button disabled={queryMutation.isPending} type="submit">
+            Ask
+          </button>
+        </form>
+        {queryMutation.isPending ? <p>Running bounded retrieval…</p> : null}
+        {queryMutation.isError ? (
+          <pre role="alert">{String(queryMutation.error)}</pre>
+        ) : null}
+        {queryMutation.data ? (
+          <article>
+            <h3>
+              {queryMutation.data.insufficient_evidence
+                ? "Insufficient evidence"
+                : "Answer"}
+            </h3>
+            <span>{`State ${queryMutation.data.state}`}</span>
+            <span>
+              {`Insufficient evidence ${queryMutation.data.insufficient_evidence ? "yes" : "no"}`}
+            </span>
+            <span>{`Run ${queryMutation.data.run_id}`}</span>
+            <span>{`Bundle SHA-256 ${queryMutation.data.evidence_bundle_sha256}`}</span>
+            <span>{`Tool Grant ${queryMutation.data.grant_id}`}</span>
+            {queryMutation.data.error ? (
+              <p role="alert">{queryMutation.data.error}</p>
+            ) : null}
+            {queryMutation.data.answer_markdown ? (
+              <div>{queryMutation.data.answer_markdown}</div>
+            ) : (
+              <p>
+                No factual answer was returned; attempted retrieval context is
+                retained.
+              </p>
+            )}
+            <h4>Structured citations</h4>
+            {queryMutation.data.citations.map((citation) => (
+              <div key={`${citation.citation_id}-${citation.chunk_id}`}>
+                <span>{`Citation ${citation.citation_id}`}</span>
+                <span>{`Assertion ${citation.assertion_id}`}</span>
+                <span>{`Source ${citation.source_id}`}</span>
+                <button
+                  onClick={() =>
+                    setSelectedObject({ kind: "chunk", id: citation.chunk_id })
+                  }
+                  type="button"
+                >
+                  Open chunk {citation.chunk_id}
+                </button>
+                <span>{`Lineage: ${citation.original_raw_id}`}</span>
+              </div>
+            ))}
+            <h4>Tool audit</h4>
+            {queryMutation.data.tool_invocations.map((invocation) => (
+              <div key={invocation.invocation_id}>
+                <span>{`#${invocation.sequence_number + 1} ${invocation.tool_name}`}</span>
+                <span>{`${invocation.capability} (${invocation.authorization_mode})`}</span>
+                <span>{`Grant ${invocation.grant_id}`}</span>
+                <span>{`State ${invocation.state}`}</span>
+                <span>{`${invocation.duration_ms} ms`}</span>
+                <span>{`Result ${invocation.result_sha256}`}</span>
+              </div>
+            ))}
+            <h4>Token usage</h4>
+            <span>
+              {`${queryMutation.data.token_usage.prompt_tokens} input / ${queryMutation.data.token_usage.completion_tokens} output / ${queryMutation.data.token_usage.total_tokens} total`}
+            </span>
+          </article>
+        ) : null}
       </section>
       <section>
         <h2>Reading</h2>

@@ -150,6 +150,14 @@ pub struct QueryAgentConfig {
     pub max_iterations: u32,
     pub tool_timeout_seconds: u64,
     pub evidence_bundle_max_records: u32,
+    #[serde(default = "default_query_max_tool_calls")]
+    pub max_tool_calls: u32,
+    #[serde(default = "default_query_max_search_results")]
+    pub max_search_results: u32,
+    #[serde(default = "default_query_result_size_bytes")]
+    pub result_size_bytes: u32,
+    #[serde(default = "default_query_max_output_tokens")]
+    pub max_output_tokens: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -179,11 +187,27 @@ impl<'de> Deserialize<'de> for LoopbackSocketAddr {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum QueryAgentFramework {
     #[serde(rename = "graph-flow")]
     GraphFlow,
+}
+
+fn default_query_max_tool_calls() -> u32 {
+    16
+}
+
+fn default_query_max_search_results() -> u32 {
+    20
+}
+
+fn default_query_result_size_bytes() -> u32 {
+    65_536
+}
+
+fn default_query_max_output_tokens() -> u32 {
+    2_048
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -430,6 +454,10 @@ framework = "graph-flow"
 max_iterations = 8
 tool_timeout_seconds = 10
 evidence_bundle_max_records = 100
+max_tool_calls = 16
+max_search_results = 20
+result_size_bytes = 65536
+max_output_tokens = 2048
 
 [tools.search]
 enabled = true

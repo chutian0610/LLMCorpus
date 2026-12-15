@@ -7,12 +7,13 @@ use std::{
 use fs2::FileExt;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 6;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 7;
 
 const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                     CREATE TABLE IF NOT EXISTS sources (
@@ -168,6 +169,56 @@ const RELATIONSHIP_SCHEMA_SQL: &str = r#"
                     CREATE INDEX IF NOT EXISTS relationships_candidate_idx ON relationships(created_from_candidate_relationship_id);
  "#;
 
+const QUERY_SCHEMA_SQL: &str = r#"
+                    CREATE TABLE IF NOT EXISTS query_runs (
+                        run_id TEXT PRIMARY KEY,
+                        grant_id TEXT NOT NULL,
+                        session_id TEXT,
+                        query TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        answer_markdown TEXT,
+                        insufficient_evidence INTEGER NOT NULL,
+                        citations_json TEXT NOT NULL,
+                        evidence_bundle_json TEXT NOT NULL,
+                        evidence_bundle_sha256 TEXT NOT NULL,
+                        attempted_retrieval_json TEXT NOT NULL,
+                        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                        completion_tokens INTEGER NOT NULL DEFAULT 0,
+                        total_tokens INTEGER NOT NULL DEFAULT 0,
+                        error TEXT,
+                        created_at TEXT NOT NULL,
+                        completed_at TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS query_runs_session_idx
+                        ON query_runs(session_id, created_at);
+                    CREATE TABLE IF NOT EXISTS query_flow_sessions (
+                        session_id TEXT PRIMARY KEY,
+                        graph_id TEXT NOT NULL,
+                        current_task_id TEXT NOT NULL,
+                        status_message TEXT,
+                        context_json TEXT NOT NULL,
+                        version INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS query_tool_invocations (
+                        invocation_id TEXT PRIMARY KEY,
+                        run_id TEXT NOT NULL REFERENCES query_runs(run_id),
+                        sequence_number INTEGER NOT NULL,
+                        tool_name TEXT NOT NULL,
+                        grant_id TEXT NOT NULL,
+                        capability TEXT NOT NULL,
+                        authorization_mode TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        argument_summary TEXT NOT NULL,
+                        result_sha256 TEXT NOT NULL,
+                        result_size_bytes INTEGER NOT NULL,
+                        duration_ms INTEGER NOT NULL,
+                        error TEXT,
+                        audited_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS query_tool_invocations_run_idx
+                        ON query_tool_invocations(run_id, sequence_number);
+"#;
+
 #[derive(Clone)]
 pub struct RuntimeStore {
     pub(crate) runtime_home: PathBuf,
@@ -252,12 +303,14 @@ impl RuntimeStore {
                     {promotion_schema}
                     {search_schema}
                     {relationship_schema}
-                    PRAGMA user_version = 6;
+                    {query_schema}
+                    PRAGMA user_version = 7;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
+                    query_schema = QUERY_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 1 || found == 2 {
@@ -306,12 +359,14 @@ impl RuntimeStore {
                     {promotion_schema}
                     {search_schema}
                     {relationship_schema}
-                    PRAGMA user_version = 6;
+                    {query_schema}
+                    PRAGMA user_version = 7;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
+                    query_schema = QUERY_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 3 {
@@ -321,11 +376,13 @@ impl RuntimeStore {
                     {promotion_schema}
                     {search_schema}
                     {relationship_schema}
-                    PRAGMA user_version = 6;
+                    {query_schema}
+                    PRAGMA user_version = 7;
                     "#,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
+                    query_schema = QUERY_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 4 {
@@ -335,10 +392,12 @@ impl RuntimeStore {
                     ALTER TABLE sources ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'local-only';
                     {search_schema}
                     {relationship_schema}
-                    PRAGMA user_version = 6;
+                    {query_schema}
+                    PRAGMA user_version = 7;
                     "#,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
+                    query_schema = QUERY_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 5 {
@@ -346,9 +405,21 @@ impl RuntimeStore {
                 .execute_batch(&format!(
                     r#"
                     {relationship_schema}
-                    PRAGMA user_version = 6;
+                    {query_schema}
+                    PRAGMA user_version = 7;
                     "#,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
+                    query_schema = QUERY_SCHEMA_SQL,
+                ))
+                .map_err(other_error)?;
+        } else if found == 6 {
+            connection
+                .execute_batch(&format!(
+                    r#"
+                    {query_schema}
+                    PRAGMA user_version = 7;
+                    "#,
+                    query_schema = QUERY_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found != RUNTIME_SCHEMA_VERSION {
@@ -561,6 +632,373 @@ impl RuntimeStore {
             "UPDATE ingestion_tasks SET state = 'pending', attempt_count = 0, last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE related_raw_id = ?1",
             [raw_id],
         ).map_err(other_error)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QueryAttemptedRetrieval {
+    pub object_ids: Vec<String>,
+    pub session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QueryTokenUsage {
+    pub prompt_tokens: u32,
+    pub completion_tokens: u32,
+    pub total_tokens: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QueryToolInvocation {
+    pub invocation_id: String,
+    pub run_id: String,
+    pub sequence_number: usize,
+    pub tool_name: String,
+    pub grant_id: String,
+    pub capability: String,
+    pub authorization_mode: String,
+    pub state: String,
+    pub argument_summary: String,
+    pub result_sha256: String,
+    pub result_size_bytes: usize,
+    pub duration_ms: u128,
+    pub error: Option<String>,
+    pub audited_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QueryCitation {
+    pub citation_id: usize,
+    pub assertion_id: String,
+    pub chunk_id: String,
+    pub chunk_set_id: String,
+    pub chunk_sha256: String,
+    pub source_id: String,
+    pub original_raw_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueryRunRecord {
+    pub run_id: String,
+    pub grant_id: String,
+    pub session_id: Option<String>,
+    pub query: String,
+    pub state: String,
+    pub answer_markdown: Option<String>,
+    pub insufficient_evidence: bool,
+    pub citations: Vec<QueryCitation>,
+    pub evidence_bundle: Vec<Value>,
+    pub evidence_bundle_sha256: String,
+    pub attempted_retrieval: QueryAttemptedRetrieval,
+    pub token_usage: QueryTokenUsage,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+    pub tool_invocations: Vec<QueryToolInvocation>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SaveQueryRunRecord {
+    pub run_id: String,
+    pub grant_id: String,
+    pub session_id: Option<String>,
+    pub query: String,
+    pub state: String,
+    pub answer_markdown: Option<String>,
+    pub insufficient_evidence: bool,
+    pub citations: Vec<QueryCitation>,
+    pub evidence_bundle: Vec<Value>,
+    pub evidence_bundle_sha256: String,
+    pub attempted_retrieval: QueryAttemptedRetrieval,
+    pub token_usage: QueryTokenUsage,
+    pub error: Option<String>,
+    pub created_at: String,
+    pub completed_at: Option<String>,
+}
+
+impl RuntimeStore {
+    fn map_query_run(
+        row: &rusqlite::Row<'_>,
+        tool_invocations: Vec<QueryToolInvocation>,
+    ) -> rusqlite::Result<QueryRunRecord> {
+        let citations: String = row.get(6)?;
+        let evidence_bundle: String = row.get(7)?;
+        let attempted_retrieval: String = row.get(9)?;
+        Ok(QueryRunRecord {
+            run_id: row.get(0)?,
+            grant_id: row.get(16)?,
+            session_id: row.get(1)?,
+            query: row.get(2)?,
+            state: row.get(3)?,
+            answer_markdown: row.get(4)?,
+            insufficient_evidence: row.get::<_, i64>(5)? != 0,
+            citations: serde_json::from_str(&citations).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    6,
+                    rusqlite::types::Type::Text,
+                    error.into(),
+                )
+            })?,
+            evidence_bundle: serde_json::from_str(&evidence_bundle).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    7,
+                    rusqlite::types::Type::Text,
+                    error.into(),
+                )
+            })?,
+            evidence_bundle_sha256: row.get(8)?,
+            attempted_retrieval: serde_json::from_str(&attempted_retrieval).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    9,
+                    rusqlite::types::Type::Text,
+                    error.into(),
+                )
+            })?,
+            token_usage: QueryTokenUsage {
+                prompt_tokens: row.get(10)?,
+                completion_tokens: row.get(11)?,
+                total_tokens: row.get(12)?,
+            },
+            error: row.get(13)?,
+            created_at: row.get(14)?,
+            completed_at: row.get(15)?,
+            tool_invocations,
+        })
+    }
+
+    pub fn save_query_run(&self, record: &SaveQueryRunRecord) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .execute(
+                "INSERT INTO query_runs (
+                    grant_id, run_id, session_id, query, state, answer_markdown, insufficient_evidence,
+                    citations_json, evidence_bundle_json, evidence_bundle_sha256,
+                    attempted_retrieval_json, prompt_tokens, completion_tokens, total_tokens,
+                    error, created_at, completed_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                 ON CONFLICT(run_id) DO UPDATE SET
+                    grant_id = excluded.grant_id,
+                    session_id = excluded.session_id,
+                    query = excluded.query,
+                    state = excluded.state,
+                    answer_markdown = excluded.answer_markdown,
+                    insufficient_evidence = excluded.insufficient_evidence,
+                    citations_json = excluded.citations_json,
+                    evidence_bundle_json = excluded.evidence_bundle_json,
+                    evidence_bundle_sha256 = excluded.evidence_bundle_sha256,
+                    attempted_retrieval_json = excluded.attempted_retrieval_json,
+                    prompt_tokens = excluded.prompt_tokens,
+                    completion_tokens = excluded.completion_tokens,
+                    total_tokens = excluded.total_tokens,
+                    error = excluded.error,
+                    completed_at = excluded.completed_at",
+                rusqlite::params![
+                    record.grant_id,
+                    record.run_id,
+                    record.session_id,
+                    record.query,
+                    record.state,
+                    record.answer_markdown,
+                    record.insufficient_evidence,
+                    serde_json::to_string(&record.citations).map_err(other_error)?,
+                    serde_json::to_string(&record.evidence_bundle).map_err(other_error)?,
+                    record.evidence_bundle_sha256,
+                    serde_json::to_string(&record.attempted_retrieval).map_err(other_error)?,
+                    record.token_usage.prompt_tokens,
+                    record.token_usage.completion_tokens,
+                    record.token_usage.total_tokens,
+                    record.error,
+                    record.created_at,
+                    record.completed_at
+                ],
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn append_query_tool_invocation(
+        &self,
+        invocation: &QueryToolInvocation,
+    ) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .execute(
+                "INSERT INTO query_tool_invocations (
+                    invocation_id, run_id, sequence_number, tool_name, state, argument_summary,
+                    result_sha256, result_size_bytes, duration_ms, error, audited_at,
+                    grant_id, capability, authorization_mode
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                rusqlite::params![
+                    invocation.invocation_id,
+                    invocation.run_id,
+                    invocation.sequence_number as i64,
+                    invocation.tool_name,
+                    invocation.state,
+                    invocation.argument_summary,
+                    invocation.result_sha256,
+                    invocation.result_size_bytes as i64,
+                    invocation.duration_ms as i64,
+                    invocation.error,
+                    invocation.audited_at,
+                    invocation.grant_id,
+                    invocation.capability,
+                    invocation.authorization_mode
+                ],
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn get_query_run(&self, run_id: &str) -> Result<Option<QueryRunRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let record = connection
+            .query_row(
+                "SELECT run_id, session_id, query, state, answer_markdown, insufficient_evidence, citations_json,
+                        evidence_bundle_json, evidence_bundle_sha256, attempted_retrieval_json,
+                        prompt_tokens, completion_tokens, total_tokens, error, created_at, completed_at,
+                        grant_id
+                 FROM query_runs WHERE run_id = ?1",
+                [run_id],
+                |row| Self::map_query_run(row, Vec::new()),
+            )
+            .optional()
+            .map_err(other_error)?;
+        let Some(mut record) = record else {
+            return Ok(None);
+        };
+        record.tool_invocations = {
+            let mut statement = connection
+                .prepare(
+                    "SELECT invocation_id, run_id, sequence_number, tool_name, state, argument_summary,
+                            result_sha256, result_size_bytes, duration_ms, error, audited_at,
+                            grant_id, capability, authorization_mode
+                     FROM query_tool_invocations WHERE run_id = ?1 ORDER BY sequence_number",
+                )
+                .map_err(other_error)?;
+            statement
+                .query_map([run_id], |row| {
+                    Ok(QueryToolInvocation {
+                        invocation_id: row.get(0)?,
+                        run_id: row.get(1)?,
+                        sequence_number: row.get::<_, i64>(2)?.max(0) as usize,
+                        tool_name: row.get(3)?,
+                        grant_id: row.get(11)?,
+                        capability: row.get(12)?,
+                        authorization_mode: row.get(13)?,
+                        state: row.get(4)?,
+                        argument_summary: row.get(5)?,
+                        result_sha256: row.get(6)?,
+                        result_size_bytes: row.get::<_, i64>(7)?.max(0) as usize,
+                        duration_ms: row.get::<_, i64>(8)?.max(0) as u128,
+                        error: row.get(9)?,
+                        audited_at: row.get(10)?,
+                    })
+                })
+                .map_err(other_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(other_error)?
+        };
+        Ok(Some(record))
+    }
+
+    pub fn list_query_runs_for_session(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<QueryRunRecord>, ConfigError> {
+        let mut ids: Vec<String> = {
+            let connection = self.connection.lock().map_err(|_| lock_error())?;
+            let mut statement = connection
+                .prepare(
+                    "SELECT run_id FROM query_runs WHERE session_id = ?1
+                     ORDER BY created_at DESC, run_id DESC LIMIT ?2",
+                )
+                .map_err(other_error)?;
+            statement
+                .query_map(rusqlite::params![session_id, limit.max(1) as i64], |row| {
+                    row.get(0)
+                })
+                .map_err(other_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(other_error)?
+        };
+        let mut records = Vec::new();
+        ids.reverse();
+        for run_id in ids {
+            if let Some(record) = self.get_query_run(&run_id)? {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
+
+    pub fn save_query_flow_session(
+        &self,
+        session_id: &str,
+        graph_id: &str,
+        current_task_id: &str,
+        status_message: Option<&str>,
+        context_json: &str,
+        version: u64,
+    ) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .execute(
+                "INSERT INTO query_flow_sessions (
+                    session_id, graph_id, current_task_id, status_message, context_json, version
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(session_id) DO UPDATE SET
+                    graph_id = excluded.graph_id,
+                    current_task_id = excluded.current_task_id,
+                    status_message = excluded.status_message,
+                    context_json = excluded.context_json,
+                    version = excluded.version",
+                rusqlite::params![
+                    session_id,
+                    graph_id,
+                    current_task_id,
+                    status_message,
+                    context_json,
+                    version as i64
+                ],
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn get_query_flow_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<(String, String, Option<String>, String, u64)>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .query_row(
+                "SELECT graph_id, current_task_id, status_message, context_json, version
+                 FROM query_flow_sessions WHERE session_id = ?1",
+                [session_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get(3)?,
+                        row.get::<_, i64>(4)?.max(0) as u64,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(other_error)
+    }
+
+    pub fn delete_query_flow_session(&self, session_id: &str) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .execute(
+                "DELETE FROM query_flow_sessions WHERE session_id = ?1",
+                [session_id],
+            )
+            .map_err(other_error)?;
         Ok(())
     }
 }
