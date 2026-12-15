@@ -1,0 +1,25 @@
+README.md
+  s_3564afdd08eb7f::t_b6b19ed2efddc9 1-27
+.github/workflows/ci.yml
+  s_3564afdd08eb7f::t_b7dab17a8f086c 1-78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "01672bf6e618c87222c8296c6ef3cb5c1a329e7d",
+  "prompts": {},
+  "sessions": {
+    "s_3564afdd08eb7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27811-33d5-7181-b2c2-d6fd37178509",
+        "model": "minimax-cn/MiniMax-M3.1-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b6b19ed2efddc9": 5,
+    "t_b7dab17a8f086c": 5
+  }
+}
