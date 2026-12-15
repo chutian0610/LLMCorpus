@@ -1,0 +1,109 @@
+crates/server/tests/source_api.rs
+  s_ebbe51afcb27c4::t_cb99a8b27a84fa 228,232
+  s_ebbe51afcb27c4::t_c3e2acf9d385e5 220-227,229-231,233,246-248
+  s_ebbe51afcb27c4::t_b620c3ab6ecd2c 150-153
+  s_ebbe51afcb27c4::t_1fd84f3c8c5bc2 189-192
+  s_ebbe51afcb27c4::t_4400c7ebf7201c 22,32,35-58,71-91
+  s_ebbe51afcb27c4::t_97b90e82c1dfa4 175
+  s_ebbe51afcb27c4::t_143693c8a2d5ed 92-93
+  s_ebbe51afcb27c4::t_5e1dc35f1c3463 149
+frontend/src/status.test.tsx
+  s_ebbe51afcb27c4::t_b671513ecba2c2 102-115
+  s_ebbe51afcb27c4::t_843ea3b4496117 207-208
+crates/core/src/extraction.rs
+  s_ebbe51afcb27c4::t_c01047ccc2416b 258-267
+  s_ebbe51afcb27c4::t_c8770dab998690 593
+  s_ebbe51afcb27c4::t_047f952d21bf3f 866-869,872-874
+  s_ebbe51afcb27c4::t_626051e66ae639 1189,1200
+  s_ebbe51afcb27c4::t_cf86cf70e2a7f2 1313,1320-1337,1341-1345
+  s_ebbe51afcb27c4::t_3329e937a740b7 293-295,301-303,317-319,1309-1312
+  s_ebbe51afcb27c4::t_54670ee7d1a9fe 822-824,834,839-840,847,853,859-863
+  s_ebbe51afcb27c4::t_be85399cfcc190 1-5
+  s_ebbe51afcb27c4::t_b442a4285279c5 1202-1211,1219,1346
+  s_ebbe51afcb27c4::t_0c6a15a457954e 276-292,296-300,304-316,320-327
+  s_ebbe51afcb27c4::t_c444f9425ee19d 846
+  s_ebbe51afcb27c4::t_d5d7488389332d 594,596-602
+  s_ebbe51afcb27c4::t_08f22432513466 157,159,848
+  s_ebbe51afcb27c4::t_a1261d8263fefd 1347
+crates/core/src/runtime.rs
+  s_ebbe51afcb27c4::t_c6262b2ab41590 17,59-60
+  s_ebbe51afcb27c4::t_2628804092a6d7 86,144-145,163,192-193
+  s_ebbe51afcb27c4::t_623332de87f153 141,189
+  s_ebbe51afcb27c4::t_49ed21d62dc776 18-58
+crates/server/src/lib.rs
+  s_ebbe51afcb27c4::t_80be26481bbc87 391
+  s_ebbe51afcb27c4::t_c3d71da776de31 114,121,135,154,194,208,222,234,248,262,290,304,340
+  s_ebbe51afcb27c4::t_33072ff87047e8 3,5,84,103-109,115,118
+  s_d9d8e12c7ad680::t_c2bd55417025f7 119-120
+frontend/src/App.tsx
+  s_ebbe51afcb27c4::t_28cc24f9b4a64c 61,63,272-275
+crates/core/tests/extraction.rs
+  s_ebbe51afcb27c4::t_6bdacb8dfed8b7 521-560
+  s_ebbe51afcb27c4::t_0fe6e814abd07a 313-314
+  s_ebbe51afcb27c4::t_34d2d8788ebc51 221-225,288-296
+  s_ebbe51afcb27c4::t_10aa1e31646e1c 226-254
+frontend/dist/assets/index-CurvWj4Q.js
+  s_ebbe51afcb27c4::t_2376edbb6185f0 1,8-9
+frontend/dist/index.html
+  s_ebbe51afcb27c4::t_f6927df6fba13a 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "6f207a3fb84c167e22dc664734ae21a679fdcc78",
+  "prompts": {},
+  "sessions": {
+    "s_d9d8e12c7ad680": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26411-cf16-7de3-b8e0-7cd06208ad7f",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    },
+    "s_ebbe51afcb27c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277b6-d7ea-7c63-962b-83c167da0fdd",
+        "model": "minimax-cn/MiniMax-M3.1-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_047f952d21bf3f": 4,
+    "t_08f22432513466": 4,
+    "t_0c6a15a457954e": 4,
+    "t_0fe6e814abd07a": 4,
+    "t_10aa1e31646e1c": 4,
+    "t_1fd84f3c8c5bc2": 4,
+    "t_2628804092a6d7": 4,
+    "t_28cc24f9b4a64c": 4,
+    "t_33072ff87047e8": 4,
+    "t_3329e937a740b7": 4,
+    "t_34d2d8788ebc51": 4,
+    "t_4400c7ebf7201c": 4,
+    "t_49ed21d62dc776": 4,
+    "t_54670ee7d1a9fe": 4,
+    "t_623332de87f153": 4,
+    "t_626051e66ae639": 4,
+    "t_6bdacb8dfed8b7": 4,
+    "t_80be26481bbc87": 4,
+    "t_843ea3b4496117": 4,
+    "t_97b90e82c1dfa4": 4,
+    "t_b442a4285279c5": 4,
+    "t_b562e9194438e1": 4,
+    "t_b620c3ab6ecd2c": 4,
+    "t_b671513ecba2c2": 4,
+    "t_be85399cfcc190": 4,
+    "t_c01047ccc2416b": 4,
+    "t_c3d71da776de31": 4,
+    "t_c3e2acf9d385e5": 4,
+    "t_c444f9425ee19d": 4,
+    "t_c6262b2ab41590": 4,
+    "t_c8770dab998690": 4,
+    "t_cb99a8b27a84fa": 4,
+    "t_cf86cf70e2a7f2": 4,
+    "t_d5d7488389332d": 4
+  }
+}
