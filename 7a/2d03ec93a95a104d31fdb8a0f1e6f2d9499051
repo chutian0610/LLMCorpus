@@ -1,0 +1,174 @@
+frontend/dist/index.html
+  s_ebbe51afcb27c4::t_c276a2cedae893 7
+crates/core/tests/system_shell.rs
+  s_ebbe51afcb27c4::t_2373b291157c08 103-106
+crates/server/tests/raw_api.rs
+  s_ebbe51afcb27c4::t_3895055aeff791 31-37
+crates/core/src/ingestion.rs
+  s_ebbe51afcb27c4::t_4a42d2a723c2c2 524
+  s_ebbe51afcb27c4::t_c98950cb8a57f0 471
+crates/server/src/lib.rs
+  s_ebbe51afcb27c4::t_921cebb615d2e5 8,53,59
+  s_ebbe51afcb27c4::t_e53715243a2b30 66
+  s_ebbe51afcb27c4::t_3d14fe3d7e05b0 10-12,28,58,60-61,65,67-74,81,94-97,271-275,280-295,305-308,314-327,332-344,349-365,370-381
+  s_ebbe51afcb27c4::t_a52b5624e70f15 62-64,98-101,276-279,296-304,309-313,328-331,345-348,366-369
+  s_b5696480764257::t_9935ae630dc737 57,382
+crates/server/src/main.rs
+  s_ebbe51afcb27c4::t_a52b5624e70f15 194-196,253-255
+  s_ebbe51afcb27c4::t_c61968cda9f9f9 199
+  s_ebbe51afcb27c4::t_9c0a0008fafa9b 281
+  s_ebbe51afcb27c4::t_8fad051920803e 11-12,190-193,197,249-252,256,265,273-275,280,282
+crates/server/tests/chunk_api.rs
+  s_ebbe51afcb27c4::t_fab54ed325b864 50
+crates/server/assets/openapi.json
+  s_ebbe51afcb27c4::t_17e123938aa721 199-264
+crates/core/src/runtime.rs
+  s_ebbe51afcb27c4::t_f499f8a8ac9a1a 142
+  s_ebbe51afcb27c4::t_03fb0f5a52c15a 15,97-122,124-138,184-209,211-225,273
+  s_ebbe51afcb27c4::t_484239a7d5de96 123,210
+crates/core/src/lib.rs
+  s_ebbe51afcb27c4::t_4a42d2a723c2c2 3,19-23
+  s_b5696480764257::t_d981ac3fa58722 24
+crates/core/tests/extraction.rs
+  s_ebbe51afcb27c4::t_c54796824de319 355-359,385-386,389-390
+  s_ebbe51afcb27c4::t_8100a7c147694d 448-465,468-471,474-475
+  s_ebbe51afcb27c4::t_a7b980530fcaef 466-467,472-473
+  s_ebbe51afcb27c4::t_de1b2645eb499f 3,60,281-283,392
+  s_ebbe51afcb27c4::t_23c5ca528c26c9 75-78,208-209,237-241,416-422,438-444
+  s_ebbe51afcb27c4::t_c6d62fd04214ed 183-187,189,243-253
+  s_ebbe51afcb27c4::t_26fcff164f818a 1-2,4-59,61-74,79-87,118-159,161-164,170-180,182,190-207,210-236,242,254-277,284-311,313-352,362-382,393-415,423-437,445-447
+  s_ebbe51afcb27c4::t_50e3bd39d8b6e6 88-117,353-354,360-361,383-384,387-388,391
+  s_ebbe51afcb27c4::t_10c14449abeb20 160,165-169,181,188
+  s_ebbe51afcb27c4::t_0967ae86e12cae 278-280
+  s_ebbe51afcb27c4::t_0dd783c98dfc29 312
+frontend/src/App.tsx
+  s_ebbe51afcb27c4::t_8100a7c147694d 250-255
+  s_ebbe51afcb27c4::t_c9fa48ec413438 43-101,168-191,229-249,256-279,322-337
+crates/core/src/config.rs
+  s_ebbe51afcb27c4::t_f499f8a8ac9a1a 360
+  s_ebbe51afcb27c4::t_07e94d7a3cada5 54
+  s_ebbe51afcb27c4::t_5e5e8708d6dae3 67,246-255,361
+crates/core/Cargo.toml
+  s_ebbe51afcb27c4::t_484239a7d5de96 10
+crates/server/tests/system_shell.rs
+  s_ebbe51afcb27c4::t_c94565a3dfdb3e 54,109,162
+crates/core/src/chunks.rs
+  s_ebbe51afcb27c4::t_fea18221c13fe6 395-406,417-427
+  s_ebbe51afcb27c4::t_233d2cbab51c6c 428
+crates/core/src/extraction.rs
+  s_ebbe51afcb27c4::t_341438b8fb41c8 321-324
+  s_ebbe51afcb27c4::t_a7b980530fcaef 411,426-427
+  s_ebbe51afcb27c4::t_5a03221cd08c08 689
+  s_ebbe51afcb27c4::t_4a42d2a723c2c2 4,867-872
+  s_ebbe51afcb27c4::t_25a5ee132ecb54 1077-1093,1107-1125,1149-1165
+  s_ebbe51afcb27c4::t_470792e8bf57c6 696
+  s_ebbe51afcb27c4::t_e834f21b92a826 1,220
+  s_ebbe51afcb27c4::t_c98950cb8a57f0 279,297,412-425,428-434,490-506,540,1272-1279
+  s_ebbe51afcb27c4::t_7ba8ab59a38510 702-704,866
+  s_ebbe51afcb27c4::t_ca28225f96eccb 2-3,5-87,92-182,184-212,214-219,221-233,235-242,244-278,280-296,298-307,318,333-336,338-351,357-367,369-373,375-376,378-391,394-410,435-448,450-489,507-523,525-539,541-572,576-581,585-607,610-688,690-695,697-701,705-741,743-781,783-865,873-898,900-902,905-920,922-943,945-959,961-996,1002-1009,1015-1017,1023,1025-1028,1034-1036,1038-1062,1067-1076,1094-1106,1126-1148,1166-1271,1280
+  s_ebbe51afcb27c4::t_00b480b91bc1f1 368,374,377
+  s_ebbe51afcb27c4::t_37711725ba6c2f 742
+  s_ebbe51afcb27c4::t_7b11769131e562 88-91,337,352-356,392-393,449,524,573-575,582-584,608-609,782,899,997,1013-1014,1018-1019,1037,1063-1066
+  s_ebbe51afcb27c4::t_3af27b54a8de2a 998-1001,1010-1012,1020-1022,1024,1029-1033
+  s_ebbe51afcb27c4::t_f5ce0579605508 944,960
+  s_ebbe51afcb27c4::t_c538e420176746 183,213,308-317,319-320,325-332
+  s_ebbe51afcb27c4::t_8a30b6b5000d7b 903-904,921
+  s_ebbe51afcb27c4::t_ffcf8644e790b1 234,243
+crates/server/tests/source_api.rs
+  s_ebbe51afcb27c4::t_0e53cc2c7ed66d 2-64,69-144,146-151,153-174,183-217,219-221,223
+  s_ebbe51afcb27c4::t_3a284cfbb68f0e 1
+  s_ebbe51afcb27c4::t_b7a9a09150ccd8 65-68,145,152,175-182
+  s_ebbe51afcb27c4::t_303f839dd174e6 218,222
+frontend/src/status.test.tsx
+  s_ebbe51afcb27c4::t_8100a7c147694d 193
+  s_ebbe51afcb27c4::t_8f92463fe28756 171-172,174-175,177-178
+  s_ebbe51afcb27c4::t_ecc0024489eef9 69-132,138-140,184-192,194-197
+frontend/dist/assets/index-CRbzylmK.js
+  s_ebbe51afcb27c4::t_c276a2cedae893 1-9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7a2d03ec93a95a104d31fdb8a0f1e6f2d9499051",
+  "prompts": {},
+  "sessions": {
+    "s_b5696480764257": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27314-04d6-70f2-9e77-3eba4a6a1ae3",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    },
+    "s_ebbe51afcb27c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a277b6-d7ea-7c63-962b-83c167da0fdd",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00b480b91bc1f1": 2,
+    "t_03fb0f5a52c15a": 2,
+    "t_07e94d7a3cada5": 2,
+    "t_0967ae86e12cae": 2,
+    "t_0dd783c98dfc29": 2,
+    "t_0e53cc2c7ed66d": 2,
+    "t_10c14449abeb20": 2,
+    "t_17e123938aa721": 2,
+    "t_2275c392cd5ce7": 2,
+    "t_2373b291157c08": 2,
+    "t_23c5ca528c26c9": 2,
+    "t_25a5ee132ecb54": 2,
+    "t_26fcff164f818a": 2,
+    "t_2aabcb5df81154": 2,
+    "t_303f839dd174e6": 2,
+    "t_341438b8fb41c8": 2,
+    "t_37711725ba6c2f": 2,
+    "t_3779a273339831": 2,
+    "t_3895055aeff791": 2,
+    "t_3a284cfbb68f0e": 2,
+    "t_3af27b54a8de2a": 2,
+    "t_3d14fe3d7e05b0": 2,
+    "t_42e3511dda9722": 2,
+    "t_470792e8bf57c6": 2,
+    "t_484239a7d5de96": 2,
+    "t_4a42d2a723c2c2": 2,
+    "t_50e3bd39d8b6e6": 2,
+    "t_5a03221cd08c08": 2,
+    "t_5e5e8708d6dae3": 2,
+    "t_7b11769131e562": 2,
+    "t_7ba8ab59a38510": 2,
+    "t_8100a7c147694d": 2,
+    "t_8a30b6b5000d7b": 2,
+    "t_8f92463fe28756": 2,
+    "t_8fad051920803e": 2,
+    "t_921cebb615d2e5": 2,
+    "t_9c0a0008fafa9b": 2,
+    "t_9f06367f1f3c82": 2,
+    "t_a52b5624e70f15": 2,
+    "t_a7b980530fcaef": 2,
+    "t_b7a9a09150ccd8": 2,
+    "t_c276a2cedae893": 2,
+    "t_c538e420176746": 2,
+    "t_c54796824de319": 2,
+    "t_c61968cda9f9f9": 2,
+    "t_c6d62fd04214ed": 2,
+    "t_c94565a3dfdb3e": 2,
+    "t_c98950cb8a57f0": 2,
+    "t_c9fa48ec413438": 2,
+    "t_ca28225f96eccb": 2,
+    "t_de1b2645eb499f": 2,
+    "t_e03d85a7775ae1": 2,
+    "t_e53715243a2b30": 2,
+    "t_e834f21b92a826": 2,
+    "t_ecc0024489eef9": 2,
+    "t_f499f8a8ac9a1a": 2,
+    "t_f5ce0579605508": 2,
+    "t_fab54ed325b864": 2,
+    "t_fea18221c13fe6": 2,
+    "t_ffcf8644e790b1": 2
+  }
+}
