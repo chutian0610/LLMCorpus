@@ -4,11 +4,14 @@ pub mod extraction;
 pub mod git;
 pub mod ids;
 pub mod ingestion;
+pub mod knowledge_index;
 pub mod markdown;
 pub mod proposal_index;
 pub mod proposals;
+pub mod reading;
 pub mod repo;
 pub mod runtime;
+pub mod search;
 pub mod storage;
 pub mod wiki;
 
@@ -25,17 +28,28 @@ pub use extraction::{
     CandidateAssertion, CandidateRelationship, ExtractionRecord, ExtractionReport,
     ExtractionService, IngestionModelClient, ModelCompletionRequest, ModelCompletionResponse,
     ModelUsage, OpenAiCompatibleModelClient, PROMPT_SCHEMA_VERSION, PROMPT_TEMPLATE,
-    PROMPT_TEMPLATE_ID, SourceManifest, SourceRecord,
+    PROMPT_TEMPLATE_ID, SourceManifest, SourceRecord, parse_source_manifest, render_source_page,
 };
 pub use ids::StableId;
 pub use ingestion::{RawIngestionReport, RawIngestionService};
+pub use knowledge_index::{KnowledgeIndex, RebuildReport};
 pub use proposals::{
     ApplicationResult, ApplyFault, AssertionRecord, CandidatePromotionRequest, CandidateRecord,
     ObjectRecord, ProposalApplication, ProposalApplicationOutcome, ProposalDocument, ProposalError,
     ProposalFrontmatter, ProposalKind, ProposalRecord, ProposalService, ProposalStatus,
     ProposalTarget, ProposalView,
 };
+pub use reading::{
+    AssertionView, ChunkLineage, ChunkView, CitationAnchor, ObjectView, PageView,
+    RawManifestSummary, ReadingService, SourceView,
+};
 pub use repo::{ConfigError, api_token_path, generate_api_token, initialize_repository};
-pub use runtime::{DaemonLock, RuntimeStatus, RuntimeStore};
+pub use runtime::{DaemonLock, RawOrigin, RawRecord, RuntimeStatus, RuntimeStore};
+pub use search::{
+    DEFAULT_SEARCH_STATUSES, SearchDocument, SearchGroup, SearchHit, SearchQuery, SearchResults,
+};
 pub use storage::{DisabledStorage, FailingStorage, MemoryStorage, RawBlobStorage, WebDavStorage};
-pub use wiki::{AssertionBlock, WikiPageDocument, WikiPageFrontmatter, WikiPageSource};
+pub use wiki::{
+    AssertionBlock, WikiPageDocument, WikiPageFrontmatter, WikiPageSource, parse_wiki_page,
+    render_assertion, render_wiki_page, wiki_page_path,
+};

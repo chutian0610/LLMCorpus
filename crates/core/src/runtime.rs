@@ -12,11 +12,12 @@ use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 4;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 5;
 
 const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                     CREATE TABLE IF NOT EXISTS sources (
                         source_id TEXT PRIMARY KEY,
+                        sensitivity TEXT NOT NULL DEFAULT 'local-only',
                         original_raw_id TEXT NOT NULL UNIQUE,
                         readable_raw_id TEXT NOT NULL,
                         chunk_set_id TEXT NOT NULL,
@@ -120,6 +121,31 @@ const PROMOTION_SCHEMA_SQL: &str = r#"
                     CREATE INDEX IF NOT EXISTS candidates_source_idx ON candidates(source_id);
 "#;
 
+const SEARCH_SCHEMA_SQL: &str = r#"
+                    CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+                        object_id UNINDEXED,
+                        object_type UNINDEXED,
+                        title,
+                        body,
+                        tokenize = 'unicode61 remove_diacritics 2'
+                    );
+                    CREATE TABLE IF NOT EXISTS search_documents (
+                        object_id TEXT PRIMARY KEY,
+                        object_type TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        sensitivity TEXT NOT NULL,
+                        lifecycle_status TEXT NOT NULL,
+                        page_id TEXT,
+                        source_id TEXT,
+                        area_id TEXT,
+                        topics_json TEXT NOT NULL,
+                        evidence_chunk_ids_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS search_documents_page_idx ON search_documents(page_id);
+                    CREATE INDEX IF NOT EXISTS search_documents_type_idx ON search_documents(object_type);
+ "#;
+
 #[derive(Clone)]
 pub struct RuntimeStore {
     pub(crate) runtime_home: PathBuf,
@@ -202,10 +228,12 @@ impl RuntimeStore {
                     CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
                     {source_and_extraction_schema}
                     {promotion_schema}
-                    PRAGMA user_version = 4;
+                    {search_schema}
+                    PRAGMA user_version = 5;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
+                    search_schema = SEARCH_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 1 || found == 2 {
@@ -252,10 +280,12 @@ impl RuntimeStore {
                     CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
                     {source_and_extraction_schema}
                     {promotion_schema}
-                    PRAGMA user_version = 4;
+                    {search_schema}
+                    PRAGMA user_version = 5;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
+                    search_schema = SEARCH_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 3 {
@@ -263,9 +293,22 @@ impl RuntimeStore {
                 .execute_batch(&format!(
                     r#"
                     {promotion_schema}
-                    PRAGMA user_version = 4;
+                    {search_schema}
+                    PRAGMA user_version = 5;
                     "#,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
+                    search_schema = SEARCH_SCHEMA_SQL,
+                ))
+                .map_err(other_error)?;
+        } else if found == 4 {
+            connection
+                .execute_batch(&format!(
+                    r#"
+                    ALTER TABLE sources ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'local-only';
+                    {search_schema}
+                    PRAGMA user_version = 5;
+                    "#,
+                    search_schema = SEARCH_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found != RUNTIME_SCHEMA_VERSION {
@@ -312,7 +355,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .execute_batch(
-                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM objects; DELETE FROM candidates; DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
+                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM objects; DELETE FROM search_documents; DELETE FROM search_fts; DELETE FROM candidates; DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
             )
             .map_err(other_error)?;
         Ok(())

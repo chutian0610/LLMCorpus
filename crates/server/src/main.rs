@@ -8,8 +8,9 @@ use std::{
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use llmcorpus_core::{
-    Config, DaemonLock, DisabledStorage, ExtractionService, OpenAiCompatibleModelClient,
-    RawBlobStorage, RawIngestionService, RuntimeStore, WebDavStorage, initialize_repository,
+    Config, DaemonLock, DisabledStorage, ExtractionService, KnowledgeIndex,
+    OpenAiCompatibleModelClient, RawBlobStorage, RawIngestionService, RuntimeStore, WebDavStorage,
+    initialize_repository,
 };
 use serde_json::json;
 use url::Url;
@@ -197,7 +198,9 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             );
             let report = ingestion.rebuild_index().await?;
             extraction.reconcile_extraction_projections()?;
-            let payload = json!({ "data": report, "error": null });
+            let knowledge = KnowledgeIndex::new(path.canonicalize()?, store.clone());
+            let knowledge_report = knowledge.rebuild()?;
+            let payload = json!({ "data": { "ingestion": report, "knowledge": knowledge_report }, "error": null });
             if json {
                 println!("{payload}");
             } else {
@@ -205,6 +208,14 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                 println!("Chunk Sets: {}", report.chunk_set_count);
                 println!("Chunks: {}", report.chunk_count);
                 println!("Tasks: {}", report.task_count);
+                println!("Wiki Pages: {}", knowledge_report.wiki_page_count);
+                println!("Assertions: {}", knowledge_report.assertion_count);
+                println!("Sources: {}", knowledge_report.source_count);
+                println!("Candidates: {}", knowledge_report.candidate_count);
+                println!(
+                    "Search documents: {}",
+                    knowledge_report.search_document_count
+                );
             }
         }
         Command::Daemon { path } => {
@@ -284,6 +295,7 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             ));
             let router = llmcorpus_server::create_router_with_extraction(
                 config,
+                repository_path.clone(),
                 token,
                 store,
                 ingestion,

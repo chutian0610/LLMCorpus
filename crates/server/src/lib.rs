@@ -9,9 +9,9 @@ use axum::{
 use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
-    CandidatePromotionRequest, Config, ExtractionService, OpenAiCompatibleModelClient,
-    ProposalError, ProposalKind, ProposalService, ProposalStatus, RawIngestionService,
-    RuntimeStore,
+    CandidatePromotionRequest, Config, ExtractionService, KnowledgeIndex,
+    OpenAiCompatibleModelClient, ProposalError, ProposalKind, ProposalService, ProposalStatus,
+    RawIngestionService, ReadingService, RuntimeStore, SearchQuery, Sensitivity,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,6 +30,20 @@ pub struct AppState {
     ingestion: Arc<RawIngestionService>,
     extraction: Arc<ExtractionService>,
     proposals: Arc<ProposalService>,
+    reading: Arc<ReadingService>,
+    knowledge: Arc<KnowledgeIndex>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SearchParameters {
+    pub q: String,
+    pub statuses: Option<String>,
+    pub max_sensitivity: Option<String>,
+    pub types: Option<String>,
+    pub area_id: Option<String>,
+    pub topic: Option<String>,
+    pub page_size: Option<usize>,
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +116,7 @@ pub fn create_router(
     ));
     create_router_with_extraction(
         config,
+        repository,
         token,
         store,
         ingestion,
@@ -112,12 +127,16 @@ pub fn create_router(
 
 pub fn create_router_with_extraction(
     config: Config,
+    repository: impl Into<PathBuf>,
     token: impl Into<String>,
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
     extraction: Arc<ExtractionService>,
     proposal_service: Arc<ProposalService>,
 ) -> Router {
+    let repository = repository.into();
+    let reading = Arc::new(ReadingService::new(repository.clone(), store.clone()));
+    let knowledge = Arc::new(KnowledgeIndex::new(repository, store.clone()));
     let state = AppState {
         config,
         token: token.into(),
@@ -125,6 +144,8 @@ pub fn create_router_with_extraction(
         ingestion,
         extraction,
         proposals: proposal_service,
+        reading,
+        knowledge,
     };
     let api = Router::new()
         .route("/api/v1/status", get(status))
@@ -155,6 +176,11 @@ pub fn create_router_with_extraction(
             post(reject_proposal),
         )
         .route("/api/v1/assertions", get(assertions))
+        .route("/api/v1/search", get(search))
+        .route("/api/v1/objects/{object_id}", get(object))
+        .route("/api/v1/pages/{page_id}", get(page))
+        .route("/api/v1/assertions/{assertion_id}", get(assertion))
+        .route("/api/v1/index/rebuild", post(rebuild_index))
         .route("/api/v1/openapi.json", get(openapi))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -189,7 +215,7 @@ async fn chunks(State(state): State<AppState>) -> Response {
 }
 
 async fn chunk(State(state): State<AppState>, Path(chunk_id): Path<String>) -> Response {
-    match state.store.get_chunk(&chunk_id) {
+    match state.reading.chunk(&chunk_id) {
         Ok(Some(chunk)) => envelope(
             json!({ "data": chunk, "error": Value::Null }),
             StatusCode::OK,
@@ -316,7 +342,7 @@ async fn sources(State(state): State<AppState>) -> Response {
 }
 
 async fn source(State(state): State<AppState>, Path(source_id): Path<String>) -> Response {
-    let result = state.store.get_source(&source_id).and_then(|source| {
+    let result = state.reading.source(&source_id).and_then(|source| {
         let Some(source) = source else {
             return Ok(None);
         };
@@ -536,6 +562,135 @@ async fn reject_proposal(
             StatusCode::OK,
         ),
         Err(error) => proposal_error(&error),
+    }
+}
+
+async fn search(
+    State(state): State<AppState>,
+    Query(parameters): Query<SearchParameters>,
+) -> Response {
+    if parameters.q.trim().is_empty() {
+        return error_response(
+            "SEARCH_QUERY_REQUIRED",
+            "the search query is empty",
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let max_sensitivity = match parameters.max_sensitivity.as_deref() {
+        Some("local-only") => Sensitivity::LocalOnly,
+        Some("private") => Sensitivity::Private,
+        Some("public") => Sensitivity::Public,
+        Some(value) => {
+            return error_response(
+                "INVALID_SENSITIVITY",
+                &format!("unknown sensitivity: {value}"),
+                StatusCode::BAD_REQUEST,
+            );
+        }
+        None => state.config.sensitivity.max_searchable,
+    };
+    let mut query = SearchQuery::new(parameters.q.clone(), max_sensitivity);
+    if let Some(statuses) = &parameters.statuses {
+        query.statuses = statuses
+            .split(',')
+            .map(|status| status.trim().to_string())
+            .filter(|status| !status.is_empty())
+            .collect();
+    }
+    if let Some(types) = &parameters.types {
+        query.object_types = types
+            .split(',')
+            .map(|object_type| object_type.trim().to_string())
+            .filter(|object_type| !object_type.is_empty())
+            .collect();
+    }
+    query.area_id = parameters.area_id.clone();
+    query.topic = parameters.topic.clone();
+    if let Some(page_size) = parameters.page_size {
+        query.page_size = page_size.clamp(1, 100);
+    }
+    query.offset = parameters.offset.unwrap_or(0);
+    match state.store.search(&query) {
+        Ok(results) => envelope(
+            json!({ "data": { "query": results.query, "mode": "grouped", "total": results.total, "returned": results.returned, "groups": results.groups }, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "SEARCH_FAILED",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn object(State(state): State<AppState>, Path(object_id): Path<String>) -> Response {
+    match state.reading.object(&object_id) {
+        Ok(Some(object)) => envelope(
+            json!({ "data": object, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "OBJECT_NOT_FOUND",
+            "the object does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "OBJECT_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn page(State(state): State<AppState>, Path(page_id): Path<String>) -> Response {
+    match state.reading.page(&page_id) {
+        Ok(Some(page)) => envelope(
+            json!({ "data": page, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "PAGE_NOT_FOUND",
+            "the Wiki Page does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "PAGE_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn assertion(State(state): State<AppState>, Path(assertion_id): Path<String>) -> Response {
+    match state.reading.assertion(&assertion_id) {
+        Ok(Some(assertion)) => envelope(
+            json!({ "data": assertion, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "ASSERTION_NOT_FOUND",
+            "the Assertion does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "ASSERTION_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn rebuild_index(State(state): State<AppState>) -> Response {
+    match state.knowledge.rebuild() {
+        Ok(report) => envelope(
+            json!({ "data": report, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "INDEX_REBUILD_FAILED",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
     }
 }
 

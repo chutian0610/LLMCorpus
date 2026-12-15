@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     chunks::{ChunkRecord, ChunkSetRecord, CitationReference},
-    config::Config,
+    config::{Config, Sensitivity},
     ids::StableId,
     repo::{ConfigError, other_error},
     runtime::{RawRecord, RuntimeStore, TaskRecord},
@@ -170,6 +170,9 @@ pub struct CandidateRelationship {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SourceRecord {
     pub source_id: String,
+    /// The access classification that controls where the Source may be processed.
+    #[serde(default)]
+    pub sensitivity: Sensitivity,
     pub original_raw_id: String,
     pub readable_raw_id: String,
     pub chunk_set_id: String,
@@ -860,6 +863,7 @@ impl ExtractionService {
             .collect::<Result<Vec<_>, ConfigError>>()?;
         Ok(SourceRecord {
             source_id: context.source_id.to_string(),
+            sensitivity: self.config.sensitivity.default,
             original_raw_id: context.raw.raw_id.clone(),
             readable_raw_id: context.raw.raw_id.clone(),
             chunk_set_id: context.chunk_set.chunk_set_id.clone(),
@@ -890,8 +894,8 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .execute(
-                "INSERT INTO sources (source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                "INSERT INTO sources (source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at, sensitivity)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                  ON CONFLICT(source_id) DO UPDATE SET
                    title = excluded.title,
                    lifecycle_status = excluded.lifecycle_status,
@@ -903,7 +907,8 @@ impl RuntimeStore {
                    candidate_assertions_json = excluded.candidate_assertions_json,
                    candidate_relationships_json = excluded.candidate_relationships_json,
                    candidate_classifications_json = excluded.candidate_classifications_json,
-                   updated_at = excluded.updated_at",
+                   updated_at = excluded.updated_at,
+                   sensitivity = excluded.sensitivity",
                 rusqlite::params![
                     source.source_id,
                     source.original_raw_id,
@@ -920,7 +925,8 @@ impl RuntimeStore {
                     serde_json::to_string(&source.candidate_relationships).map_err(other_error)?,
                     serde_json::to_string(&source.candidate_classifications).map_err(other_error)?,
                     source.created_at,
-                    source.updated_at
+                    source.updated_at,
+                    source.sensitivity.as_str()
                 ],
             )
             .map_err(other_error)?;
@@ -930,7 +936,7 @@ impl RuntimeStore {
     pub fn list_sources(&self) -> Result<Vec<SourceRecord>, ConfigError> {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         let mut statement = connection
-            .prepare("SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at FROM sources ORDER BY created_at, source_id")
+            .prepare("SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at, sensitivity FROM sources ORDER BY created_at, source_id")
             .map_err(other_error)?;
         statement
             .query_map([], map_source)
@@ -943,7 +949,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .query_row(
-                "SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at FROM sources WHERE original_raw_id = ?1",
+                "SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at, sensitivity FROM sources WHERE original_raw_id = ?1",
                 [raw_id],
                 map_source,
             )
@@ -955,7 +961,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .query_row(
-                "SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at FROM sources WHERE source_id = ?1",
+                "SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at, sensitivity FROM sources WHERE source_id = ?1",
                 [source_id],
                 map_source,
             )
@@ -1040,6 +1046,8 @@ fn map_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<SourceRecord> {
     let classifications: String = row.get(13)?;
     Ok(SourceRecord {
         source_id: row.get(0)?,
+        sensitivity: Sensitivity::parse(&row.get::<_, String>(16)?)
+            .unwrap_or(Sensitivity::LocalOnly),
         original_raw_id: row.get(1)?,
         readable_raw_id: row.get(2)?,
         chunk_set_id: row.get(3)?,

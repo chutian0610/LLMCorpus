@@ -37,6 +37,7 @@ pub struct AssertionBlock {
     pub assertion_id: String,
     pub label: String,
     pub text: String,
+    pub candidate_id: Option<String>,
     pub source_id: Option<String>,
     pub status: String,
     pub evidence_chunk_ids: Vec<String>,
@@ -101,6 +102,28 @@ impl WikiPageDocument {
 
 pub fn wiki_page_path(repository: &Path, page_id: &str) -> PathBuf {
     repository.join("wiki").join(format!("{page_id}.md"))
+}
+
+/// Lists every Wiki Page of the Knowledge Base in a stable order.
+pub fn list_wiki_documents(repository: &Path) -> Result<Vec<WikiPageDocument>, ConfigError> {
+    let directory = repository.join("wiki");
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(&directory).map_err(other_error)? {
+        let path = entry.map_err(other_error)?.path();
+        if path.extension().is_some_and(|extension| extension == "md") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    let mut documents = Vec::new();
+    for path in paths {
+        let content = std::fs::read_to_string(&path).map_err(other_error)?;
+        documents.push(parse_wiki_page(&content)?);
+    }
+    Ok(documents)
 }
 
 pub fn parse_wiki_page(content: &str) -> Result<WikiPageDocument, ConfigError> {
@@ -172,6 +195,9 @@ pub fn render_wiki_page(document: &WikiPageDocument) -> String {
 
 pub fn render_assertion(assertion: &AssertionBlock) -> String {
     let mut block = format!("### {}\n\n{}\n\n", assertion.label, assertion.text.trim());
+    if let Some(candidate_id) = &assertion.candidate_id {
+        block.push_str(&format!("- candidate: `{candidate_id}`\n"));
+    }
     if let Some(source_id) = &assertion.source_id {
         block.push_str(&format!("- source: `{source_id}`\n"));
     }
@@ -248,6 +274,7 @@ fn flush(label: &mut Option<String>, body: &mut Vec<&str>, blocks: &mut Vec<Asse
         return;
     };
     let mut text_lines = Vec::new();
+    let mut candidate_id = None;
     let mut source_id = None;
     let mut status = "active".to_string();
     let mut evidence_chunk_ids = Vec::new();
@@ -260,6 +287,7 @@ fn flush(label: &mut Option<String>, body: &mut Vec<&str>, blocks: &mut Vec<Asse
             let (key, value) = metadata.split_once(':').unwrap_or((metadata, ""));
             let value = value.trim().trim_matches('`').to_string();
             match key.trim() {
+                "candidate" => candidate_id = Some(value),
                 "source" => source_id = Some(value),
                 "status" => status = value,
                 "evidence" => {
@@ -279,6 +307,7 @@ fn flush(label: &mut Option<String>, body: &mut Vec<&str>, blocks: &mut Vec<Asse
         assertion_id,
         label,
         text: text_lines.join(" "),
+        candidate_id,
         source_id,
         status,
         evidence_chunk_ids,
