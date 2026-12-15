@@ -129,9 +129,13 @@ type Proposal = {
   affected_ids: string[];
   evidence_chunk_ids: string[];
   sensitivity: string;
+  author: string;
+  risk: string;
   validation_hash: string | null;
   validation_result: string | null;
   validation_errors: string[];
+  approver: string | null;
+  applied_commit_subject: string | null;
   application: ProposalApplication | null;
   application_commit: string | null;
   reason: string;
@@ -493,9 +497,11 @@ export default function App() {
           <option value="">All statuses</option>
           <option value="drafted">Drafted</option>
           <option value="proposed">Proposed</option>
+          <option value="approved">Approved</option>
           <option value="applied">Applied</option>
           <option value="rejected">Rejected</option>
           <option value="failed">Failed</option>
+          <option value="obsolete">Obsolete</option>
         </select>
         <label htmlFor="proposal-kind">Proposal kind</label>
         <select
@@ -535,6 +541,8 @@ export default function App() {
             <span>{`Affected ${proposal.affected_ids.join(", ")}`}</span>
             <span>{`Evidence ${proposal.evidence_chunk_ids.join(", ")}`}</span>
             <span>{`Sensitivity ${proposal.sensitivity}`}</span>
+            <span>{`Author ${proposal.author}`}</span>
+            <span>{`Risk ${proposal.risk}`}</span>
             <span>{`Validation ${proposal.validation_result ?? "unknown"}`}</span>
             <span>{`Validation hash ${proposal.validation_hash ?? "none"}`}</span>
             {proposal.validation_errors.map((error) => (
@@ -551,6 +559,7 @@ export default function App() {
             <h4>Application</h4>
             <span>{`Result ${proposal.application?.result ?? "pending"}`}</span>
             <span>{`Actor ${proposal.application?.actor ?? "none"}`}</span>
+            <span>{`Approver ${proposal.approver ?? "none"}`}</span>
             <span>{`Applied at ${proposal.application?.at ?? "none"}`}</span>
             <span>{`Commit ${proposal.application_commit ?? "none"}`}</span>
             <span>

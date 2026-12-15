@@ -209,10 +209,7 @@ async fn a_reviewer_can_approve_a_proposal_and_promote_one_candidate() {
     assert!(!created["data"]["evidence"].as_str().unwrap().is_empty());
     assert!(!created["data"]["before"].as_str().unwrap().is_empty());
     assert!(!created["data"]["after"].as_str().unwrap().is_empty());
-    assert_eq!(
-        created["data"]["affected_ids"].as_array().unwrap().len(),
-        2
-    );
+    assert_eq!(created["data"]["affected_ids"].as_array().unwrap().len(), 2);
 
     let listed = request(
         app.clone(),
@@ -257,19 +254,12 @@ async fn a_reviewer_can_approve_a_proposal_and_promote_one_candidate() {
     assert_eq!(assertions.0, StatusCode::OK);
     let assertions: Value = serde_json::from_slice(&assertions.1).unwrap();
     assert_eq!(assertions["data"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        assertions["data"][0]["candidate_id"],
-        candidate_id.as_str()
-    );
+    assert_eq!(assertions["data"][0]["candidate_id"], candidate_id.as_str());
 
     let page_id = approved["data"]["page_id"].as_str().unwrap();
-    let page = std::fs::read_to_string(
-        system
-            .repository
-            .join("wiki")
-            .join(format!("{page_id}.md")),
-    )
-    .unwrap();
+    let page =
+        std::fs::read_to_string(system.repository.join("wiki").join(format!("{page_id}.md")))
+            .unwrap();
     assert_eq!(page.matches("^as_").count(), 1, "page: {page}");
 
     let applied = request(
@@ -283,6 +273,35 @@ async fn a_reviewer_can_approve_a_proposal_and_promote_one_candidate() {
     let applied: Value = serde_json::from_slice(&applied.1).unwrap();
     assert_eq!(applied["data"].as_array().unwrap().len(), 1);
     assert!(applied["data"][0]["application_commit"].as_str().is_some());
+    assert_eq!(applied["data"][0]["author"], "local-user");
+    assert!(applied["data"][0]["risk"].as_str().is_some());
+    assert_eq!(applied["data"][0]["approver"], "local-user");
+    assert!(
+        applied["data"][0]["applied_commit_subject"]
+            .as_str()
+            .unwrap()
+            .contains("promote")
+    );
+}
+
+#[tokio::test]
+async fn a_proposal_lists_the_controlled_status_vocabulary() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let (app, _) = prepare(&system, &token).await;
+    for status in [
+        "drafted", "proposed", "approved", "applied", "rejected", "failed", "obsolete",
+    ] {
+        let listed = request(
+            app.clone(),
+            "GET",
+            &format!("/api/v1/proposals?status={status}"),
+            &token,
+            None,
+        )
+        .await;
+        assert_eq!(listed.0, StatusCode::OK, "status filter: {status}");
+    }
 }
 
 #[tokio::test]
@@ -412,7 +431,14 @@ async fn an_unknown_proposal_filter_is_rejected() {
     let system = test_system();
     let token = "local-secret".to_string();
     let (app, _) = prepare(&system, &token).await;
-    let listed = request(app.clone(), "GET", "/api/v1/proposals?status=nope", &token, None).await;
+    let listed = request(
+        app.clone(),
+        "GET",
+        "/api/v1/proposals?status=nope",
+        &token,
+        None,
+    )
+    .await;
     assert_eq!(listed.0, StatusCode::BAD_REQUEST);
     let listed: Value = serde_json::from_slice(&listed.1).unwrap();
     assert_eq!(listed["error"]["code"], "INVALID_PROPOSAL_FILTER");

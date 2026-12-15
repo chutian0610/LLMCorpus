@@ -268,7 +268,7 @@
         "summary": "List Change Proposals by status and kind",
         "security": [{"bearerAuth": []}],
         "parameters": [
-          {"name": "status", "in": "query", "required": false, "schema": {"type": "string", "enum": ["drafted", "proposed", "applied", "rejected", "failed"]}},
+          {"name": "status", "in": "query", "required": false, "schema": {"type": "string", "enum": ["drafted", "proposed", "approved", "applied", "rejected", "failed", "obsolete"]}},
           {"name": "kind", "in": "query", "required": false, "schema": {"type": "string", "enum": ["candidate_assertion_promotion", "candidate_relationship_promotion", "candidate_area_promotion", "human_edit", "feedback_candidate", "lifecycle_change"]}}
         ],
         "responses": {

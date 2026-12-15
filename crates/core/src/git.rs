@@ -55,8 +55,7 @@ pub fn commit_paths(
     ];
     commit_arguments.extend(relative.iter().map(|path| path.as_str()));
     run_checked(repository, &commit_arguments)?;
-    head_commit(repository)?
-        .ok_or_else(|| other_error("the applied commit could not be resolved"))
+    head_commit(repository)?.ok_or_else(|| other_error("the applied commit could not be resolved"))
 }
 
 /// Removes the given paths from the Git index without touching the working tree.
@@ -101,6 +100,7 @@ pub fn find_commit(
     if !output.status.success() {
         return Ok(None);
     }
+    let mut subject_match = None;
     for line in String::from_utf8_lossy(&output.stdout).lines() {
         let mut fields = line.split('\u{1f}');
         let Some(commit) = fields.next() else {
@@ -115,28 +115,18 @@ pub fn find_commit(
         }
         match parent {
             Some(parent) => {
-                if commit_parents.split_whitespace().any(|value| value == parent) {
+                if commit_parents
+                    .split_whitespace()
+                    .any(|value| value == parent)
+                {
                     return Ok(Some(commit.to_string()));
                 }
             }
             None => return Ok(Some(commit.to_string())),
         }
+        subject_match.get_or_insert(commit.to_string());
     }
-    if parent.is_some() {
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            let mut fields = line.split('\u{1f}');
-            let Some(commit) = fields.next() else {
-                continue;
-            };
-            let Some(commit_subject) = fields.next() else {
-                continue;
-            };
-            if commit_subject == subject {
-                return Ok(Some(commit.to_string()));
-            }
-        }
-    }
-    Ok(None)
+    Ok(subject_match)
 }
 
 fn relative_paths(repository: &Path, paths: &[PathBuf]) -> Result<Vec<String>, ConfigError> {

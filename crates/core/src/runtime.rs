@@ -97,19 +97,17 @@ const PROMOTION_SCHEMA_SQL: &str = r#"
                         updated_at TEXT NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS assertions_page_idx ON assertions(page_id);
-                    CREATE TABLE IF NOT EXISTS wiki_pages (
-                        page_id TEXT PRIMARY KEY,
+                    CREATE TABLE IF NOT EXISTS objects (
+                        object_id TEXT PRIMARY KEY,
+                        object_type TEXT NOT NULL,
+                        file_path TEXT NOT NULL,
                         title TEXT NOT NULL,
-                        language TEXT NOT NULL,
-                        primary_area TEXT,
-                        topics_json TEXT NOT NULL,
-                        sensitivity TEXT NOT NULL,
                         status TEXT NOT NULL,
-                        assertion_count INTEGER NOT NULL,
-                        content_sha256 TEXT NOT NULL,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
+                        sensitivity TEXT,
+                        updated_at TEXT NOT NULL,
+                        content_hash TEXT NOT NULL
                     );
+                    CREATE INDEX IF NOT EXISTS objects_type_idx ON objects(object_type);
                     CREATE TABLE IF NOT EXISTS candidates (
                         candidate_id TEXT PRIMARY KEY,
                         kind TEXT NOT NULL,
@@ -314,7 +312,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .execute_batch(
-                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM wiki_pages; DELETE FROM candidates; DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
+                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM objects; DELETE FROM candidates; DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
             )
             .map_err(other_error)?;
         Ok(())

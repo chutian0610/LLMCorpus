@@ -5,7 +5,6 @@ use std::{
 };
 
 use chrono::Utc;
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -16,11 +15,12 @@ use crate::{
     extraction::{CandidateAssertion, SourceManifest, parse_source_manifest, render_source_page},
     git,
     ids::StableId,
+    markdown::{split_frontmatter, split_sections},
     repo::{ConfigError, other_error},
     runtime::RuntimeStore,
     wiki::{
-        AssertionBlock, WikiPageDocument, assertion_label, parse_wiki_page, render_wiki_page,
-        wiki_page_path,
+        AssertionBlock, WikiPageDocument, WikiPageSource, assertion_label, parse_wiki_page,
+        render_wiki_page, wiki_page_path,
     },
 };
 
@@ -72,9 +72,11 @@ impl ProposalKind {
 pub enum ProposalStatus {
     Drafted,
     Proposed,
+    Approved,
     Applied,
     Rejected,
     Failed,
+    Obsolete,
 }
 
 impl ProposalStatus {
@@ -82,9 +84,11 @@ impl ProposalStatus {
         match self {
             ProposalStatus::Drafted => "drafted",
             ProposalStatus::Proposed => "proposed",
+            ProposalStatus::Approved => "approved",
             ProposalStatus::Applied => "applied",
             ProposalStatus::Rejected => "rejected",
             ProposalStatus::Failed => "failed",
+            ProposalStatus::Obsolete => "obsolete",
         }
     }
 
@@ -92,10 +96,67 @@ impl ProposalStatus {
         match value {
             "drafted" => Some(ProposalStatus::Drafted),
             "proposed" => Some(ProposalStatus::Proposed),
+            "approved" => Some(ProposalStatus::Approved),
             "applied" => Some(ProposalStatus::Applied),
             "rejected" => Some(ProposalStatus::Rejected),
             "failed" => Some(ProposalStatus::Failed),
+            "obsolete" => Some(ProposalStatus::Obsolete),
             _ => None,
+        }
+    }
+}
+
+impl std::str::FromStr for ProposalStatus {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        ProposalStatus::parse(value).ok_or(())
+    }
+}
+
+impl std::str::FromStr for ProposalKind {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        ProposalKind::parse(value).ok_or(())
+    }
+}
+
+/// The controlled risk vocabulary of a Change Proposal.
+pub const PROPOSAL_RISKS: [&str; 3] = ["low", "medium", "high"];
+
+/// The controlled outcome vocabulary of a Change Proposal application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApplicationResult {
+    Applied,
+    Rejected,
+    Failed,
+}
+
+impl ApplicationResult {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ApplicationResult::Applied => "applied",
+            ApplicationResult::Rejected => "rejected",
+            ApplicationResult::Failed => "failed",
+        }
+    }
+}
+
+/// One problem found while revalidating a proposal before it is applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValidationIssue {
+    /// The proposal can never be applied as drafted, so it becomes obsolete.
+    Ambiguous(String),
+    /// The proposal can be reviewed and applied again once the problem is fixed.
+    Invalid(String),
+}
+
+impl ValidationIssue {
+    pub fn message(&self) -> &str {
+        match self {
+            ValidationIssue::Ambiguous(message) | ValidationIssue::Invalid(message) => message,
         }
     }
 }
@@ -107,13 +168,13 @@ pub struct ProposalTarget {
     pub new_page: bool,
     pub page_before_sha256: Option<String>,
     pub source_id: Option<String>,
-    pub source_before_sha256: Option<String>,
+    pub candidate_status_before: Option<String>,
     pub assertion_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposalApplication {
-    pub result: String,
+    pub result: ApplicationResult,
     pub actor: String,
     pub at: String,
     pub base_commit: Option<String>,
@@ -128,6 +189,8 @@ pub struct ProposalFrontmatter {
     pub kind: ProposalKind,
     pub status: ProposalStatus,
     pub created_from: String,
+    pub author: String,
+    pub risk: String,
     pub extraction_id: Option<String>,
     pub candidate_id: Option<String>,
     pub source_id: Option<String>,
@@ -137,6 +200,10 @@ pub struct ProposalFrontmatter {
     pub sensitivity: Sensitivity,
     pub base_commit: Option<String>,
     pub validation_hash: Option<String>,
+    pub validation_result: Option<String>,
+    pub check_results: Vec<String>,
+    pub approver: Option<String>,
+    pub applied_commit_subject: Option<String>,
     pub application: Option<ProposalApplication>,
     pub created_at: String,
     pub updated_at: String,
@@ -160,6 +227,8 @@ pub struct ProposalView {
     pub kind: ProposalKind,
     pub status: ProposalStatus,
     pub created_from: String,
+    pub author: String,
+    pub risk: String,
     pub candidate_id: Option<String>,
     pub source_id: Option<String>,
     pub extraction_id: Option<String>,
@@ -171,6 +240,8 @@ pub struct ProposalView {
     pub validation_hash: Option<String>,
     pub validation_result: Option<String>,
     pub validation_errors: Vec<String>,
+    pub approver: Option<String>,
+    pub applied_commit_subject: Option<String>,
     pub application: Option<ProposalApplication>,
     pub application_commit: Option<String>,
     pub reason: String,
@@ -193,7 +264,7 @@ pub struct CandidatePromotionRequest {
 #[derive(Debug, Clone, Serialize)]
 pub struct ProposalApplicationOutcome {
     pub proposal_id: String,
-    pub result: String,
+    pub result: ApplicationResult,
     pub status: ProposalStatus,
     pub commit: Option<String>,
     pub assertion_id: Option<String>,
@@ -208,14 +279,29 @@ pub struct ProposalApplicationOutcome {
 pub enum ProposalError {
     #[error("proposal {proposal_id} does not exist")]
     NotFound { proposal_id: String },
+    #[error("candidate {candidate_id} does not exist")]
+    CandidateNotFound { candidate_id: String },
     #[error("proposal {proposal_id} cannot be approved: {reason}")]
     Invalid {
         proposal_id: String,
         reason: String,
-        details: Vec<String>,
+        issues: Vec<ValidationIssue>,
     },
     #[error(transparent)]
     Config(#[from] ConfigError),
+}
+
+impl ProposalError {
+    /// The individual problems that made the proposal inapplicable.
+    pub fn details(&self) -> Vec<String> {
+        match self {
+            ProposalError::Invalid { issues, .. } => issues
+                .iter()
+                .map(|issue| issue.message().to_string())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,18 +351,15 @@ pub struct AssertionRecord {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub struct WikiPageRecord {
-    pub page_id: String,
+pub struct ObjectRecord {
+    pub object_id: String,
+    pub object_type: String,
+    pub file_path: String,
     pub title: String,
-    pub language: String,
-    pub primary_area: Option<String>,
-    pub topics: Vec<String>,
-    pub sensitivity: String,
     pub status: String,
-    pub assertion_count: usize,
-    pub content_sha256: String,
-    pub created_at: String,
+    pub sensitivity: Option<String>,
     pub updated_at: String,
+    pub content_hash: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -336,13 +419,14 @@ impl ProposalService {
 
     /// Reads one proposal with its lineage, validation result, and application outcome.
     pub fn get(&self, proposal_id: &str) -> Result<Option<ProposalView>, ProposalError> {
-        let Some(document) = self.read_document(proposal_id).map_err(|error| {
-            ProposalError::Invalid {
-                proposal_id: proposal_id.to_string(),
-                reason: "the proposal frontmatter is invalid".to_string(),
-                details: vec![error.to_string()],
-            }
-        })? else {
+        let Some(document) =
+            self.read_document(proposal_id)
+                .map_err(|error| ProposalError::Invalid {
+                    proposal_id: proposal_id.to_string(),
+                    reason: "the proposal frontmatter is invalid".to_string(),
+                    issues: vec![ValidationIssue::Invalid(error.to_string())],
+                })?
+        else {
             return Ok(None);
         };
         Ok(Some(self.view_of(&document)?))
@@ -353,13 +437,11 @@ impl ProposalService {
         &self,
         request: CandidatePromotionRequest,
     ) -> Result<ProposalView, ProposalError> {
-        let proposal_id = StableId::generate(PROPOSAL_ID_PREFIX)?
-            .as_str()
-            .to_string();
+        let proposal_id = StableId::generate(PROPOSAL_ID_PREFIX)?.as_str().to_string();
         let source = self
             .find_source_with_candidate(&request.candidate_id)?
-            .ok_or_else(|| ProposalError::NotFound {
-                proposal_id: request.candidate_id.clone(),
+            .ok_or_else(|| ProposalError::CandidateNotFound {
+                candidate_id: request.candidate_id.clone(),
             })?;
         let candidate = source
             .source
@@ -367,22 +449,22 @@ impl ProposalService {
             .iter()
             .find(|candidate| candidate.candidate_id == request.candidate_id)
             .cloned()
-            .ok_or_else(|| ProposalError::NotFound {
-                proposal_id: request.candidate_id.clone(),
+            .ok_or_else(|| ProposalError::CandidateNotFound {
+                candidate_id: request.candidate_id.clone(),
             })?;
         if candidate.lifecycle_status == "suspected_duplicate" {
             return Err(ProposalError::Invalid {
                 proposal_id: request.candidate_id.clone(),
                 reason: "the candidate is marked suspected_duplicate and must be resolved first"
                     .to_string(),
-                details: Vec::new(),
+                issues: Vec::new(),
             });
         }
         if candidate.lifecycle_status == "accepted" {
             return Err(ProposalError::Invalid {
                 proposal_id: request.candidate_id.clone(),
                 reason: "the candidate is already promoted".to_string(),
-                details: Vec::new(),
+                issues: Vec::new(),
             });
         }
         self.store
@@ -390,7 +472,7 @@ impl ProposalService {
             .map_err(|error| ProposalError::Invalid {
                 proposal_id: request.candidate_id.clone(),
                 reason: "the candidate evidence does not validate".to_string(),
-                details: vec![error.to_string()],
+                issues: vec![ValidationIssue::Invalid(error.to_string())],
             })?;
 
         let now = Utc::now().to_rfc3339();
@@ -399,12 +481,14 @@ impl ProposalService {
             .as_str()
             .to_string();
         let wiki_document = self.wiki_document(&target, &now)?;
-        let source_path = source_path(&self.repository, &source.source.source_id);
+        let before_wiki_content =
+            read_optional(&wiki_page_path(&self.repository, &target.page_id))?;
         let after_document = document_with_assertion(
             &wiki_document,
             &assertion_id,
             &candidate,
             &source.source.source_id,
+            &source.source.title,
             &now,
         );
         let after_wiki_content = render_wiki_page(&after_document);
@@ -412,8 +496,7 @@ impl ProposalService {
 
         let target = ProposalTarget {
             assertion_id: assertion_id.clone(),
-            source_before_sha256: read_optional(&source_path)?
-                .map(|content| sha256_hex(content.as_bytes())),
+            candidate_status_before: Some(candidate.lifecycle_status.clone()),
             ..target
         };
         let evidence_chunk_ids = candidate
@@ -428,6 +511,8 @@ impl ProposalService {
             kind: ProposalKind::CandidateAssertionPromotion,
             status: ProposalStatus::Proposed,
             created_from: "extraction".to_string(),
+            author: request.actor.clone(),
+            risk: if target.new_page { "medium" } else { "low" }.to_string(),
             extraction_id: Some(candidate.extraction_record_id.clone()),
             candidate_id: Some(candidate.candidate_id.clone()),
             source_id: Some(source.source.source_id.clone()),
@@ -437,6 +522,10 @@ impl ProposalService {
             sensitivity: self.config.sensitivity.default,
             base_commit: base_commit.clone(),
             validation_hash: Some(validation_hash.clone()),
+            validation_result: Some("passed".to_string()),
+            check_results: Vec::new(),
+            approver: None,
+            applied_commit_subject: None,
             application: None,
             created_at: now.clone(),
             updated_at: now.clone(),
@@ -450,7 +539,7 @@ impl ProposalService {
                 )
             }),
             evidence: render_evidence(&candidate),
-            before: render_before(&target, &wiki_document),
+            before: render_before(&target, before_wiki_content.as_deref()),
             after: render_after(&target, &after_wiki_content),
             validation: render_validation("passed", &[], &now),
             application: render_application_pending(),
@@ -469,7 +558,7 @@ impl ProposalService {
         self.store.save_candidate(&candidate_record(
             &candidate,
             &source.source.source_id,
-            "proposed",
+            &candidate.lifecycle_status,
             Some(&proposal_id),
         ))?;
         self.view_of(&document)
@@ -482,13 +571,14 @@ impl ProposalService {
         actor: &str,
     ) -> Result<ProposalApplicationOutcome, ProposalError> {
         let _guard = self.apply_lock.lock().await;
-        let Some(document) = self.read_document(proposal_id).map_err(|error| {
-            ProposalError::Invalid {
-                proposal_id: proposal_id.to_string(),
-                reason: "the proposal frontmatter is invalid".to_string(),
-                details: vec![error.to_string()],
-            }
-        })? else {
+        let Some(document) =
+            self.read_document(proposal_id)
+                .map_err(|error| ProposalError::Invalid {
+                    proposal_id: proposal_id.to_string(),
+                    reason: "the proposal frontmatter is invalid".to_string(),
+                    issues: vec![ValidationIssue::Invalid(error.to_string())],
+                })?
+        else {
             return Err(ProposalError::NotFound {
                 proposal_id: proposal_id.to_string(),
             });
@@ -500,14 +590,14 @@ impl ProposalService {
                     "proposal kind {} is not supported for approval yet",
                     document.frontmatter.kind.as_str()
                 ),
-                details: Vec::new(),
+                issues: Vec::new(),
             });
         }
         if document.frontmatter.status == ProposalStatus::Rejected {
             return Err(ProposalError::Invalid {
                 proposal_id: proposal_id.to_string(),
                 reason: "the proposal was already rejected".to_string(),
-                details: Vec::new(),
+                issues: Vec::new(),
             });
         }
         if document.frontmatter.status == ProposalStatus::Applied {
@@ -532,13 +622,14 @@ impl ProposalService {
         reason: &str,
     ) -> Result<ProposalApplicationOutcome, ProposalError> {
         let _guard = self.apply_lock.lock().await;
-        let Some(document) = self.read_document(proposal_id).map_err(|error| {
-            ProposalError::Invalid {
-                proposal_id: proposal_id.to_string(),
-                reason: "the proposal frontmatter is invalid".to_string(),
-                details: vec![error.to_string()],
-            }
-        })? else {
+        let Some(document) =
+            self.read_document(proposal_id)
+                .map_err(|error| ProposalError::Invalid {
+                    proposal_id: proposal_id.to_string(),
+                    reason: "the proposal frontmatter is invalid".to_string(),
+                    issues: vec![ValidationIssue::Invalid(error.to_string())],
+                })?
+        else {
             return Err(ProposalError::NotFound {
                 proposal_id: proposal_id.to_string(),
             });
@@ -547,7 +638,7 @@ impl ProposalService {
             return Err(ProposalError::Invalid {
                 proposal_id: proposal_id.to_string(),
                 reason: "an applied proposal cannot be rejected".to_string(),
-                details: Vec::new(),
+                issues: Vec::new(),
             });
         }
         if document.frontmatter.status == ProposalStatus::Rejected {
@@ -558,7 +649,7 @@ impl ProposalService {
         rejected.frontmatter.status = ProposalStatus::Rejected;
         rejected.frontmatter.updated_at = now.clone();
         rejected.frontmatter.application = Some(ProposalApplication {
-            result: "rejected".to_string(),
+            result: ApplicationResult::Rejected,
             actor: actor.to_string(),
             at: now.clone(),
             base_commit: document.frontmatter.base_commit.clone(),
@@ -605,11 +696,20 @@ impl ProposalService {
                 .unwrap_or_else(|| "candidate".to_string()),
             document.frontmatter.target.assertion_id
         );
+        let commit_message = format!(
+            "{commit_subject}\n\nproposal_id: {}\napproved_by: {actor}",
+            document.frontmatter.proposal_id
+        );
         let mut applied = document.clone();
         applied.frontmatter.status = ProposalStatus::Applied;
         applied.frontmatter.updated_at = now.clone();
+        applied.frontmatter.approver = Some(actor.to_string());
+        applied.frontmatter.applied_commit_subject = Some(commit_subject.clone());
+        applied.frontmatter.validation_result = Some("passed".to_string());
+        applied.frontmatter.check_results = Vec::new();
+        applied.after = render_after(&document.frontmatter.target, &validation.new_wiki_content);
         applied.frontmatter.application = Some(ProposalApplication {
-            result: "applied".to_string(),
+            result: ApplicationResult::Applied,
             actor: actor.to_string(),
             at: now.clone(),
             base_commit: base_commit.clone(),
@@ -656,30 +756,30 @@ impl ProposalService {
             return Err(ProposalError::Config(error));
         }
 
-        let paths = vec![wiki_path.clone(), source_path.clone(), proposal_path.clone()];
-        let commit = match git::commit_paths(
-            &self.repository,
-            &self.config,
-            &paths,
-            &commit_subject,
-        ) {
-            Ok(commit) => commit,
-            Err(error) => {
-                self.restore_files(&restore);
-                return Err(self.record_failure(document, actor, &error.to_string()));
-            }
-        };
+        let paths = vec![
+            wiki_path.clone(),
+            source_path.clone(),
+            proposal_path.clone(),
+        ];
+        let commit =
+            match git::commit_paths(&self.repository, &self.config, &paths, &commit_message) {
+                Ok(commit) => commit,
+                Err(error) => {
+                    self.restore_files(&restore);
+                    return Err(self.record_failure(document, actor, &error.to_string()));
+                }
+            };
 
         if self.fault == Some(ApplyFault::AfterCommitBeforeIndex) {
-            return Err(ProposalError::Config(other_error(
-                "the promotion was committed but the derived index update failed",
-            )));
+            return Err(ProposalError::Config(other_error(format!(
+                "the promotion was committed as {commit} but the derived index update failed; replay the proposal to repair the index"
+            ))));
         }
 
         self.project_application(document, validation, &commit, actor)?;
         Ok(ProposalApplicationOutcome {
             proposal_id,
-            result: "applied".to_string(),
+            result: ApplicationResult::Applied,
             status: ProposalStatus::Applied,
             commit: Some(commit),
             assertion_id: Some(document.frontmatter.target.assertion_id.clone()),
@@ -721,8 +821,16 @@ impl ProposalService {
             created_at: now.clone(),
             updated_at: now.clone(),
         })?;
-        self.store
-            .save_wiki_page(&wiki_page_record(&validation.wiki_document, &validation.new_wiki_content))?;
+        self.store.save_object(&wiki_page_record(
+            &validation.wiki_document,
+            &validation.new_wiki_content,
+            &self.repository,
+        ))?;
+        self.store.save_object(&assertion_record(
+            &validation.assertion,
+            &validation.wiki_document,
+            &self.repository,
+        ))?;
         self.store.save_candidate(&candidate_record(
             candidate,
             document
@@ -737,7 +845,7 @@ impl ProposalService {
         let mut record = base_proposal_record(document);
         record.status = ProposalStatus::Applied.as_str().to_string();
         record.validation_result = Some("passed".to_string());
-        record.application_result = Some("applied".to_string());
+        record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
         record.application_actor = Some(actor.to_string());
         record.application_at = Some(now);
         self.store.save_proposal(&record)?;
@@ -775,7 +883,7 @@ impl ProposalService {
         }
         Ok(ProposalApplicationOutcome {
             proposal_id,
-            result: "applied".to_string(),
+            result: ApplicationResult::Applied,
             status: ProposalStatus::Applied,
             commit,
             assertion_id: Some(target.assertion_id.clone()),
@@ -783,16 +891,11 @@ impl ProposalService {
             candidate_id: document.frontmatter.candidate_id.clone(),
             validation_hash: document.frontmatter.validation_hash.clone(),
             errors: Vec::new(),
-            message: "the proposal was already applied; the existing commit was reused"
-                .to_string(),
+            message: "the proposal was already applied; the existing commit was reused".to_string(),
         })
     }
 
-    fn replay_index(
-        &self,
-        document: &ProposalDocument,
-        commit: &str,
-    ) -> Result<(), ProposalError> {
+    fn replay_index(&self, document: &ProposalDocument, commit: &str) -> Result<(), ProposalError> {
         let target = &document.frontmatter.target;
         let wiki_path = wiki_page_path(&self.repository, &target.page_id);
         let wiki_content = read_optional(&wiki_path)?.ok_or_else(|| {
@@ -842,8 +945,16 @@ impl ProposalService {
             created_at: now.clone(),
             updated_at: now.clone(),
         })?;
-        self.store
-            .save_wiki_page(&wiki_page_record(&wiki_document, &wiki_content))?;
+        self.store.save_object(&wiki_page_record(
+            &wiki_document,
+            &wiki_content,
+            &self.repository,
+        ))?;
+        self.store.save_object(&assertion_record(
+            &assertion,
+            &wiki_document,
+            &self.repository,
+        ))?;
         self.store.save_candidate(&candidate_record(
             &candidate,
             &source.source.source_id,
@@ -854,7 +965,7 @@ impl ProposalService {
         let mut record = base_proposal_record(document);
         record.status = ProposalStatus::Applied.as_str().to_string();
         record.validation_result = Some("passed".to_string());
-        record.application_result = Some("applied".to_string());
+        record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
         self.store.save_proposal(&record)?;
         self.store
             .set_proposal_application(&document.frontmatter.proposal_id, commit)?;
@@ -866,16 +977,31 @@ impl ProposalService {
         document: &ProposalDocument,
         error: &ProposalError,
     ) -> Result<(), ProposalError> {
-        let details = match error {
-            ProposalError::Invalid { details, .. } => details.clone(),
+        let issues = match error {
+            ProposalError::Invalid { issues, .. } => issues.clone(),
             _ => Vec::new(),
+        };
+        let details = issues
+            .iter()
+            .map(|issue| issue.message().to_string())
+            .collect::<Vec<_>>();
+        let obsolete = issues
+            .iter()
+            .any(|issue| matches!(issue, ValidationIssue::Ambiguous(_)));
+        let status = if obsolete {
+            ProposalStatus::Obsolete
+        } else {
+            ProposalStatus::Failed
         };
         let now = Utc::now().to_rfc3339();
         let mut failed = document.clone();
+        failed.frontmatter.status = status;
         failed.frontmatter.updated_at = now.clone();
-        failed.validation = render_validation("failed", &details, &now);
+        failed.frontmatter.validation_result = Some(status.as_str().to_string());
+        failed.frontmatter.check_results = details.clone();
+        failed.validation = render_validation(status.as_str(), &details, &now);
         failed.application = render_application(
-            "failed",
+            status.as_str(),
             "system",
             &now,
             document.frontmatter.base_commit.as_deref(),
@@ -887,8 +1013,9 @@ impl ProposalService {
             render_proposal(&failed),
         )
         .map_err(other_error)?;
-        let mut record = base_proposal_record(document);
-        record.validation_result = Some("failed".to_string());
+        let mut record = base_proposal_record(&failed);
+        record.status = status.as_str().to_string();
+        record.validation_result = Some(status.as_str().to_string());
         record.validation_errors = details;
         self.store.save_proposal(&record)?;
         Ok(())
@@ -905,7 +1032,7 @@ impl ProposalService {
         failed.frontmatter.status = ProposalStatus::Failed;
         failed.frontmatter.updated_at = now.clone();
         failed.frontmatter.application = Some(ProposalApplication {
-            result: "failed".to_string(),
+            result: ApplicationResult::Failed,
             actor: actor.to_string(),
             at: now.clone(),
             base_commit: document.frontmatter.base_commit.clone(),
@@ -925,7 +1052,7 @@ impl ProposalService {
         let mut record = base_proposal_record(&failed);
         record.status = ProposalStatus::Failed.as_str().to_string();
         record.validation_result = Some("passed".to_string());
-        record.application_result = Some("failed".to_string());
+        record.application_result = Some(ApplicationResult::Failed.as_str().to_string());
         record.application_actor = Some(actor.to_string());
         record.application_at = Some(now);
         record.application_error = Some(error.to_string());
@@ -933,7 +1060,7 @@ impl ProposalService {
         ProposalError::Invalid {
             proposal_id: document.frontmatter.proposal_id.clone(),
             reason: "the promotion could not be applied".to_string(),
-            details: vec![error.to_string()],
+            issues: vec![ValidationIssue::Invalid(error.to_string())],
         }
     }
 
@@ -955,10 +1082,7 @@ impl ProposalService {
         let _ = git::unstage(&self.repository, &paths);
     }
 
-    fn revalidate(
-        &self,
-        document: &ProposalDocument,
-    ) -> Result<ValidatedPromotion, ProposalError> {
+    fn revalidate(&self, document: &ProposalDocument) -> Result<ValidatedPromotion, ProposalError> {
         let target = &document.frontmatter.target;
         let candidate_id = document
             .frontmatter
@@ -967,34 +1091,46 @@ impl ProposalService {
             .unwrap_or_default();
         let source = self
             .find_source_with_candidate(&candidate_id)?
-            .ok_or_else(|| self.invalid(document, vec![format!(
-                "the candidate {candidate_id} does not resolve to a Source"
-            )]))?;
+            .ok_or_else(|| {
+                self.invalid(
+                    document,
+                    vec![ValidationIssue::Invalid(format!(
+                        "the candidate {candidate_id} does not resolve to a Source"
+                    ))],
+                )
+            })?;
         let candidate = source
             .source
             .candidate_assertions
             .iter()
             .find(|candidate| candidate.candidate_id == candidate_id)
             .cloned()
-            .ok_or_else(|| self.invalid(document, vec![format!(
-                "the candidate {candidate_id} does not resolve to a Source"
-            )]))?;
+            .ok_or_else(|| {
+                self.invalid(
+                    document,
+                    vec![ValidationIssue::Invalid(format!(
+                        "the candidate {candidate_id} does not resolve to a Source"
+                    ))],
+                )
+            })?;
 
-        let mut errors = Vec::new();
+        let mut errors: Vec<ValidationIssue> = Vec::new();
         if candidate.lifecycle_status == "suspected_duplicate" {
-            errors.push(
+            errors.push(ValidationIssue::Invalid(
                 "the candidate is marked suspected_duplicate and must be resolved first"
                     .to_string(),
-            );
+            ));
         }
         if candidate.lifecycle_status == "rejected" {
-            errors.push("the candidate was rejected".to_string());
+            errors.push(ValidationIssue::Invalid(
+                "the candidate was rejected".to_string(),
+            ));
         }
         if !PROMOTABLE_CANDIDATE_STATUSES.contains(&candidate.lifecycle_status.as_str()) {
-            errors.push(format!(
+            errors.push(ValidationIssue::Invalid(format!(
                 "the candidate lifecycle {} is not promotable",
                 candidate.lifecycle_status
-            ));
+            )));
         }
 
         let evidence_chunk_ids = candidate
@@ -1009,17 +1145,19 @@ impl ProposalService {
             .cloned()
             .collect::<BTreeSet<_>>();
         if evidence_chunk_ids != proposal_chunk_ids {
-            errors.push("the evidence chunk set changed since the proposal was drafted".to_string());
+            errors.push(ValidationIssue::Invalid(
+                "the evidence chunk set changed since the proposal was drafted".to_string(),
+            ));
         }
         if let Err(error) = self.store.validate_citations(&candidate.citations) {
-            errors.push(error.to_string());
+            errors.push(ValidationIssue::Invalid(error.to_string()));
         }
         for citation in &candidate.citations {
             if citation.chunk_set_id != source.source.chunk_set_id {
-                errors.push(format!(
+                errors.push(ValidationIssue::Invalid(format!(
                     "the citation for {} belongs to chunk set {}, not {}",
                     citation.chunk_id, citation.chunk_set_id, source.source.chunk_set_id
-                ));
+                )));
             }
         }
 
@@ -1027,47 +1165,38 @@ impl ProposalService {
         let current_wiki = read_optional(&wiki_path)?;
         if target.new_page {
             if current_wiki.is_some() {
-                errors.push(format!(
+                errors.push(ValidationIssue::Ambiguous(format!(
                     "the target page {} was created after the proposal was drafted",
                     target.page_id
-                ));
+                )));
             }
         } else {
             match (&current_wiki, &target.page_before_sha256) {
                 (Some(content), Some(expected)) => {
                     let actual = sha256_hex(content.as_bytes());
                     if &actual != expected {
-                        errors.push(
+                        errors.push(ValidationIssue::Ambiguous(
                             "the target page changed after the proposal was drafted, so the patch is ambiguous"
                                 .to_string(),
-                        );
+                        ));
                     }
                 }
-                (None, _) => errors.push(format!(
+                (None, _) => errors.push(ValidationIssue::Ambiguous(format!(
                     "the target page {} no longer exists",
                     target.page_id
-                )),
-                (Some(_), None) => errors.push(
+                ))),
+                (Some(_), None) => errors.push(ValidationIssue::Ambiguous(
                     "the target page appeared after the proposal was drafted, so the patch is ambiguous"
                         .to_string(),
-                ),
+                )),
             }
         }
 
-        let source_path = source_path(&self.repository, &source.source.source_id);
-        let source_before_hash = read_optional(&source_path)?
-            .map(|content| sha256_hex(content.as_bytes()));
-        if let (Some(expected), Some(actual)) = (&target.source_before_sha256, &source_before_hash)
-            && expected != actual
-        {
-            errors.push(
-                "the source page changed after the proposal was drafted, so the patch is ambiguous"
-                    .to_string(),
-            );
-        }
-
         if self.store.get_assertion(&target.assertion_id)?.is_some() {
-            errors.push(format!("the stable id {} is already in use", target.assertion_id));
+            errors.push(ValidationIssue::Invalid(format!(
+                "the stable id {} is already in use",
+                target.assertion_id
+            )));
         }
 
         let now = Utc::now().to_rfc3339();
@@ -1075,7 +1204,7 @@ impl ProposalService {
             Some(content) => match parse_wiki_page(content) {
                 Ok(document) => document,
                 Err(error) => {
-                    errors.push(error.to_string());
+                    errors.push(ValidationIssue::Invalid(error.to_string()));
                     WikiPageDocument::new(
                         target.page_id.clone(),
                         target.page_title.clone(),
@@ -1094,33 +1223,53 @@ impl ProposalService {
             ),
         };
         if wiki_document.contains_text(&candidate.text) {
-            errors.push(
-                "the candidate text is already a canonical assertion on the target page".to_string(),
-            );
+            errors.push(ValidationIssue::Invalid(
+                "the candidate text is already a canonical assertion on the target page"
+                    .to_string(),
+            ));
         }
         if wiki_document.find_assertion(&target.assertion_id).is_some() {
-            errors.push(format!("the stable id {} is already in use", target.assertion_id));
+            errors.push(ValidationIssue::Invalid(format!(
+                "the stable id {} is already in use",
+                target.assertion_id
+            )));
+        }
+        for page in self.wiki_pages()? {
+            if page.frontmatter.page_id == target.page_id {
+                continue;
+            }
+            if page.contains_text(&candidate.text) {
+                errors.push(ValidationIssue::Invalid(format!(
+                    "the candidate text is already a canonical assertion on page {}",
+                    page.frontmatter.page_id
+                )));
+            }
         }
 
         if !errors.is_empty() {
             return Err(self.invalid(document, errors));
         }
 
-        let assertion = AssertionBlock {
-            assertion_id: target.assertion_id.clone(),
-            label: assertion_label(&candidate.text),
-            text: candidate.text.clone(),
-            source_id: Some(source.source.source_id.clone()),
-            status: "active".to_string(),
-            evidence_chunk_ids: candidate
-                .citations
-                .iter()
-                .map(|citation| citation.chunk_id.clone())
-                .collect(),
-        };
-        let mut new_wiki_document = wiki_document.clone();
-        new_wiki_document.frontmatter.updated_at = now.clone();
-        new_wiki_document.assertions.push(assertion.clone());
+        let new_wiki_document = document_with_assertion(
+            &wiki_document,
+            &target.assertion_id,
+            &candidate,
+            &source.source.source_id,
+            &source.source.title,
+            &now,
+        );
+        let assertion = new_wiki_document
+            .assertions
+            .last()
+            .cloned()
+            .unwrap_or_else(|| AssertionBlock {
+                assertion_id: target.assertion_id.clone(),
+                label: assertion_label(&candidate.text),
+                text: candidate.text.clone(),
+                source_id: Some(source.source.source_id.clone()),
+                status: "active".to_string(),
+                evidence_chunk_ids: Vec::new(),
+            });
         let new_wiki_content = render_wiki_page(&new_wiki_document);
 
         let mut new_source_document = source.clone();
@@ -1146,12 +1295,34 @@ impl ProposalService {
         })
     }
 
-    fn invalid(&self, document: &ProposalDocument, details: Vec<String>) -> ProposalError {
+    fn invalid(&self, document: &ProposalDocument, issues: Vec<ValidationIssue>) -> ProposalError {
         ProposalError::Invalid {
             proposal_id: document.frontmatter.proposal_id.clone(),
             reason: "the proposal failed revalidation".to_string(),
-            details,
+            issues,
         }
+    }
+
+    /// Lists every Wiki Page that the daemon can read.
+    fn wiki_pages(&self) -> Result<Vec<WikiPageDocument>, ConfigError> {
+        let directory = self.repository.join("wiki");
+        if !directory.exists() {
+            return Ok(Vec::new());
+        }
+        let mut paths = Vec::new();
+        for entry in std::fs::read_dir(&directory).map_err(other_error)? {
+            let path = entry.map_err(other_error)?.path();
+            if path.extension().is_some_and(|extension| extension == "md") {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+        let mut documents = Vec::new();
+        for path in paths {
+            let content = std::fs::read_to_string(&path).map_err(other_error)?;
+            documents.push(parse_wiki_page(&content)?);
+        }
+        Ok(documents)
     }
 
     fn resolve_target(
@@ -1164,7 +1335,7 @@ impl ProposalService {
             let content = read_optional(&path)?.ok_or_else(|| ProposalError::Invalid {
                 proposal_id: page_id.clone(),
                 reason: format!("the target page {page_id} does not exist"),
-                details: Vec::new(),
+                issues: Vec::new(),
             })?;
             let document = parse_wiki_page(&content)?;
             return Ok(ProposalTarget {
@@ -1173,7 +1344,7 @@ impl ProposalService {
                 new_page: false,
                 page_before_sha256: Some(sha256_hex(content.as_bytes())),
                 source_id: Some(source.source.source_id.clone()),
-                source_before_sha256: None,
+                candidate_status_before: None,
                 assertion_id: String::new(),
             });
         }
@@ -1189,7 +1360,7 @@ impl ProposalService {
             new_page: true,
             page_before_sha256: None,
             source_id: Some(source.source.source_id.clone()),
-            source_before_sha256: None,
+            candidate_status_before: None,
             assertion_id: String::new(),
         })
     }
@@ -1306,14 +1477,19 @@ impl ProposalService {
             sensitivity: document.frontmatter.sensitivity,
             base_commit: document.frontmatter.base_commit.clone(),
             validation_hash: document.frontmatter.validation_hash.clone(),
-            validation_result: record
-                .as_ref()
-                .and_then(|record| record.validation_result.clone())
-                .or(Some("passed".to_string())),
+            validation_result: document.frontmatter.validation_result.clone().or_else(|| {
+                record
+                    .as_ref()
+                    .and_then(|record| record.validation_result.clone())
+            }),
             validation_errors: record
                 .as_ref()
                 .map(|record| record.validation_errors.clone())
                 .unwrap_or_default(),
+            author: document.frontmatter.author.clone(),
+            risk: document.frontmatter.risk.clone(),
+            approver: document.frontmatter.approver.clone(),
+            applied_commit_subject: document.frontmatter.applied_commit_subject.clone(),
             application: document.frontmatter.application.clone(),
             application_commit: record
                 .as_ref()
@@ -1330,7 +1506,7 @@ impl ProposalService {
     fn rejected_outcome(&self, document: &ProposalDocument) -> ProposalApplicationOutcome {
         ProposalApplicationOutcome {
             proposal_id: document.frontmatter.proposal_id.clone(),
-            result: "rejected".to_string(),
+            result: ApplicationResult::Rejected,
             status: ProposalStatus::Rejected,
             commit: None,
             assertion_id: Some(document.frontmatter.target.assertion_id.clone()),
@@ -1338,8 +1514,7 @@ impl ProposalService {
             candidate_id: document.frontmatter.candidate_id.clone(),
             validation_hash: document.frontmatter.validation_hash.clone(),
             errors: Vec::new(),
-            message: "the proposal was rejected and its candidate lineage is preserved"
-                .to_string(),
+            message: "the proposal was rejected and its candidate lineage is preserved".to_string(),
         }
     }
 }
@@ -1370,7 +1545,7 @@ fn base_proposal_record(document: &ProposalDocument) -> ProposalRecord {
         validation_hash: frontmatter.validation_hash.clone(),
         validation_result: None,
         validation_errors: Vec::new(),
-        application_result: application.map(|application| application.result.clone()),
+        application_result: application.map(|application| application.result.as_str().to_string()),
         application_commit: None,
         application_actor: application.map(|application| application.actor.clone()),
         application_at: application.map(|application| application.at.clone()),
@@ -1397,20 +1572,46 @@ fn candidate_record(
     }
 }
 
-fn wiki_page_record(document: &WikiPageDocument, content: &str) -> WikiPageRecord {
-    WikiPageRecord {
-        page_id: document.frontmatter.page_id.clone(),
+fn wiki_page_record(document: &WikiPageDocument, content: &str, repository: &Path) -> ObjectRecord {
+    ObjectRecord {
+        object_id: document.frontmatter.page_id.clone(),
+        object_type: "wiki_page".to_string(),
+        file_path: relative_path(
+            repository,
+            &wiki_page_path(repository, &document.frontmatter.page_id),
+        ),
         title: document.frontmatter.title.clone(),
-        language: document.frontmatter.language.clone(),
-        primary_area: document.frontmatter.primary_area.clone(),
-        topics: document.frontmatter.topics.clone(),
-        sensitivity: document.frontmatter.sensitivity.as_str().to_string(),
         status: document.frontmatter.status.clone(),
-        assertion_count: document.assertions.len(),
-        content_sha256: sha256_hex(content.as_bytes()),
-        created_at: document.frontmatter.created_at.clone(),
+        sensitivity: Some(document.frontmatter.sensitivity.as_str().to_string()),
         updated_at: document.frontmatter.updated_at.clone(),
+        content_hash: sha256_hex(content.as_bytes()),
     }
+}
+
+fn assertion_record(
+    assertion: &AssertionBlock,
+    document: &WikiPageDocument,
+    repository: &Path,
+) -> ObjectRecord {
+    ObjectRecord {
+        object_id: assertion.assertion_id.clone(),
+        object_type: "assertion".to_string(),
+        file_path: relative_path(
+            repository,
+            &wiki_page_path(repository, &document.frontmatter.page_id),
+        ),
+        title: assertion.label.clone(),
+        status: assertion.status.clone(),
+        sensitivity: Some(document.frontmatter.sensitivity.as_str().to_string()),
+        updated_at: document.frontmatter.updated_at.clone(),
+        content_hash: sha256_hex(assertion.text.as_bytes()),
+    }
+}
+
+fn relative_path(repository: &Path, path: &Path) -> String {
+    path.strip_prefix(repository)
+        .map(|stripped| stripped.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
 }
 
 fn document_with_assertion(
@@ -1418,6 +1619,7 @@ fn document_with_assertion(
     assertion_id: &str,
     candidate: &CandidateAssertion,
     source_id: &str,
+    source_title: &str,
     timestamp: &str,
 ) -> WikiPageDocument {
     let mut updated = document.clone();
@@ -1434,7 +1636,22 @@ fn document_with_assertion(
             .map(|citation| citation.chunk_id.clone())
             .collect(),
     });
+    add_source_link(&mut updated, source_id, source_title);
     updated
+}
+
+fn add_source_link(document: &mut WikiPageDocument, source_id: &str, source_title: &str) {
+    if document
+        .sources
+        .iter()
+        .any(|source| source.source_id == source_id)
+    {
+        return;
+    }
+    document.sources.push(WikiPageSource {
+        source_id: source_id.to_string(),
+        title: source_title.to_string(),
+    });
 }
 
 fn render_evidence(candidate: &CandidateAssertion) -> String {
@@ -1452,21 +1669,22 @@ fn render_evidence(candidate: &CandidateAssertion) -> String {
     evidence.trim_end().to_string()
 }
 
-fn render_before(target: &ProposalTarget, document: &WikiPageDocument) -> String {
+fn render_before(target: &ProposalTarget, wiki_content: Option<&str>) -> String {
     let mut before = format!("### {}\n\n", target.page_id);
-    match &target.page_before_sha256 {
-        Some(hash) => before.push_str(&format!(
-            "sha256: {hash}\n\nassertions: {}\n\n",
-            document.assertions.len()
-        )),
-        None => before.push_str("(absent)\n\n"),
+    match wiki_content {
+        Some(content) => before.push_str(content.trim_end()),
+        None => before.push_str("(absent)"),
     }
+    before.push_str("\n\n");
     if let Some(source_id) = &target.source_id {
         before.push_str(&format!("### source {source_id}\n\n"));
-        match &target.source_before_sha256 {
-            Some(hash) => before.push_str(&format!("sha256: {hash}\n")),
-            None => before.push_str("(absent)\n"),
-        }
+        before.push_str(&format!(
+            "- candidate status: {}\n",
+            target
+                .candidate_status_before
+                .as_deref()
+                .unwrap_or("unknown")
+        ));
     }
     before.trim_end().to_string()
 }
@@ -1513,13 +1731,9 @@ fn render_application(
     commit_subject: Option<&str>,
     error: Option<&str>,
 ) -> String {
-    let mut application = format!(
-        "- result: {result}\n- actor: {actor}\n- applied_at: {timestamp}\n"
-    );
-    application.push_str(&format!(
-        "- base commit: {}\n",
-        base_commit.unwrap_or("-")
-    ));
+    let mut application =
+        format!("- result: {result}\n- actor: {actor}\n- applied_at: {timestamp}\n");
+    application.push_str(&format!("- base commit: {}\n", base_commit.unwrap_or("-")));
     application.push_str(&format!(
         "- commit subject: {}\n",
         commit_subject.unwrap_or("-")
@@ -1572,42 +1786,6 @@ pub fn parse_proposal(content: &str) -> Result<ProposalDocument, ConfigError> {
     })
 }
 
-fn split_frontmatter(content: &str) -> Result<(&str, &str), ConfigError> {
-    let content = content.trim_start();
-    let rest = content
-        .strip_prefix("---\n")
-        .or_else(|| content.strip_prefix("---\r\n"))
-        .ok_or_else(|| other_error("the proposal has no YAML frontmatter"))?;
-    let end = rest
-        .find("\n---")
-        .ok_or_else(|| other_error("the proposal frontmatter is unterminated"))?;
-    let frontmatter = &rest[..end];
-    let body = rest[end + 4..].trim_start_matches(['\n', '\r']);
-    Ok((frontmatter, body))
-}
-
-fn split_sections(body: &str) -> Vec<(String, String)> {
-    let mut sections: Vec<(String, String)> = Vec::new();
-    let mut heading: Option<String> = None;
-    let mut content = String::new();
-    for line in body.lines() {
-        if line.starts_with("## ") {
-            if let Some(heading) = heading.take() {
-                sections.push((heading, content.clone()));
-            }
-            heading = Some(line.trim().to_string());
-            content.clear();
-            continue;
-        }
-        content.push_str(line);
-        content.push('\n');
-    }
-    if let Some(heading) = heading {
-        sections.push((heading, content));
-    }
-    sections
-}
-
 fn source_path(repository: &Path, source_id: &str) -> PathBuf {
     repository.join("sources").join(format!("{source_id}.md"))
 }
@@ -1647,350 +1825,4 @@ fn validation_hash(
         hasher.update(hash.as_bytes());
     }
     format!("{:x}", hasher.finalize())
-}
-
-impl RuntimeStore {
-    pub fn save_proposal(&self, record: &ProposalRecord) -> Result<(), ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        connection
-            .execute(
-                "INSERT INTO proposals (proposal_id, kind, status, title, candidate_id, source_id, target_page_id, assertion_id, affected_ids_json, evidence_chunk_ids_json, validation_hash, validation_result, validation_errors_json, application_result, application_commit, application_actor, application_at, application_error, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
-                 ON CONFLICT(proposal_id) DO UPDATE SET
-                   kind = excluded.kind,
-                   status = excluded.status,
-                   title = excluded.title,
-                   candidate_id = excluded.candidate_id,
-                   source_id = excluded.source_id,
-                   target_page_id = excluded.target_page_id,
-                   assertion_id = excluded.assertion_id,
-                   affected_ids_json = excluded.affected_ids_json,
-                   evidence_chunk_ids_json = excluded.evidence_chunk_ids_json,
-                   validation_hash = excluded.validation_hash,
-                   validation_result = COALESCE(excluded.validation_result, proposals.validation_result),
-                   validation_errors_json = excluded.validation_errors_json,
-                   application_result = COALESCE(excluded.application_result, proposals.application_result),
-                   application_commit = COALESCE(excluded.application_commit, proposals.application_commit),
-                   application_actor = COALESCE(excluded.application_actor, proposals.application_actor),
-                   application_at = COALESCE(excluded.application_at, proposals.application_at),
-                   application_error = excluded.application_error,
-                   updated_at = excluded.updated_at",
-                rusqlite::params![
-                    record.proposal_id,
-                    record.kind,
-                    record.status,
-                    record.title,
-                    record.candidate_id,
-                    record.source_id,
-                    record.target_page_id,
-                    record.assertion_id,
-                    serde_json::to_string(&record.affected_ids).map_err(other_error)?,
-                    serde_json::to_string(&record.evidence_chunk_ids).map_err(other_error)?,
-                    record.validation_hash,
-                    record.validation_result,
-                    serde_json::to_string(&record.validation_errors).map_err(other_error)?,
-                    record.application_result,
-                    record.application_commit,
-                    record.application_actor,
-                    record.application_at,
-                    record.application_error,
-                    record.created_at,
-                    record.updated_at
-                ],
-            )
-            .map_err(other_error)?;
-        Ok(())
-    }
-
-    pub fn set_proposal_application(
-        &self,
-        proposal_id: &str,
-        commit: &str,
-    ) -> Result<(), ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        connection
-            .execute(
-                "UPDATE proposals SET application_commit = ?2 WHERE proposal_id = ?1",
-                rusqlite::params![proposal_id, commit],
-            )
-            .map_err(other_error)?;
-        Ok(())
-    }
-
-    pub fn get_proposal(&self, proposal_id: &str) -> Result<Option<ProposalRecord>, ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        connection
-            .query_row(
-                "SELECT proposal_id, kind, status, title, candidate_id, source_id, target_page_id, assertion_id, affected_ids_json, evidence_chunk_ids_json, validation_hash, validation_result, validation_errors_json, application_result, application_commit, application_actor, application_at, application_error, created_at, updated_at FROM proposals WHERE proposal_id = ?1",
-                [proposal_id],
-                map_proposal,
-            )
-            .optional()
-            .map_err(other_error)
-    }
-
-    pub fn list_proposals(&self) -> Result<Vec<ProposalRecord>, ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        let mut statement = connection
-            .prepare("SELECT proposal_id, kind, status, title, candidate_id, source_id, target_page_id, assertion_id, affected_ids_json, evidence_chunk_ids_json, validation_hash, validation_result, validation_errors_json, application_result, application_commit, application_actor, application_at, application_error, created_at, updated_at FROM proposals ORDER BY created_at, proposal_id")
-            .map_err(other_error)?;
-        statement
-            .query_map([], map_proposal)
-            .map_err(other_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(other_error)
-    }
-
-    pub fn save_assertion(&self, record: &AssertionRecord) -> Result<(), ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        connection
-            .execute(
-                "INSERT INTO assertions (assertion_id, page_id, candidate_id, source_id, label, text, status, confidence, classification, evidence_chunk_ids_json, citations_json, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-                 ON CONFLICT(assertion_id) DO UPDATE SET
-                   page_id = excluded.page_id,
-                   candidate_id = excluded.candidate_id,
-                   source_id = excluded.source_id,
-                   label = excluded.label,
-                   text = excluded.text,
-                   status = excluded.status,
-                   confidence = excluded.confidence,
-                   classification = excluded.classification,
-                   evidence_chunk_ids_json = excluded.evidence_chunk_ids_json,
-                   citations_json = excluded.citations_json,
-                   updated_at = excluded.updated_at",
-                rusqlite::params![
-                    record.assertion_id,
-                    record.page_id,
-                    record.candidate_id,
-                    record.source_id,
-                    record.label,
-                    record.text,
-                    record.status,
-                    record.confidence,
-                    record.classification,
-                    serde_json::to_string(&record.evidence_chunk_ids).map_err(other_error)?,
-                    serde_json::to_string(&record.citations).map_err(other_error)?,
-                    record.created_at,
-                    record.updated_at
-                ],
-            )
-            .map_err(other_error)?;
-        Ok(())
-    }
-
-    pub fn get_assertion(&self, assertion_id: &str) -> Result<Option<AssertionRecord>, ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        connection
-            .query_row(
-                "SELECT assertion_id, page_id, candidate_id, source_id, label, text, status, confidence, classification, evidence_chunk_ids_json, citations_json, created_at, updated_at FROM assertions WHERE assertion_id = ?1",
-                [assertion_id],
-                map_assertion,
-            )
-            .optional()
-            .map_err(other_error)
-    }
-
-    pub fn list_assertions(&self) -> Result<Vec<AssertionRecord>, ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        let mut statement = connection
-            .prepare("SELECT assertion_id, page_id, candidate_id, source_id, label, text, status, confidence, classification, evidence_chunk_ids_json, citations_json, created_at, updated_at FROM assertions ORDER BY created_at, assertion_id")
-            .map_err(other_error)?;
-        statement
-            .query_map([], map_assertion)
-            .map_err(other_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(other_error)
-    }
-
-    pub fn save_wiki_page(&self, record: &WikiPageRecord) -> Result<(), ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        connection
-            .execute(
-                "INSERT INTO wiki_pages (page_id, title, language, primary_area, topics_json, sensitivity, status, assertion_count, content_sha256, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                 ON CONFLICT(page_id) DO UPDATE SET
-                   title = excluded.title,
-                   language = excluded.language,
-                   primary_area = excluded.primary_area,
-                   topics_json = excluded.topics_json,
-                   sensitivity = excluded.sensitivity,
-                   status = excluded.status,
-                   assertion_count = excluded.assertion_count,
-                   content_sha256 = excluded.content_sha256,
-                   updated_at = excluded.updated_at",
-                rusqlite::params![
-                    record.page_id,
-                    record.title,
-                    record.language,
-                    record.primary_area,
-                    serde_json::to_string(&record.topics).map_err(other_error)?,
-                    record.sensitivity,
-                    record.status,
-                    record.assertion_count as i64,
-                    record.content_sha256,
-                    record.created_at,
-                    record.updated_at
-                ],
-            )
-            .map_err(other_error)?;
-        Ok(())
-    }
-
-    pub fn list_wiki_pages(&self) -> Result<Vec<WikiPageRecord>, ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        let mut statement = connection
-            .prepare("SELECT page_id, title, language, primary_area, topics_json, sensitivity, status, assertion_count, content_sha256, created_at, updated_at FROM wiki_pages ORDER BY created_at, page_id")
-            .map_err(other_error)?;
-        statement
-            .query_map([], map_wiki_page)
-            .map_err(other_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(other_error)
-    }
-
-    pub fn save_candidate(&self, record: &CandidateRecord) -> Result<(), ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        connection
-            .execute(
-                "INSERT INTO candidates (candidate_id, kind, source_id, extraction_id, status, proposal_id, confidence)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(candidate_id) DO UPDATE SET
-                   kind = excluded.kind,
-                   source_id = excluded.source_id,
-                   extraction_id = excluded.extraction_id,
-                   status = excluded.status,
-                   proposal_id = COALESCE(excluded.proposal_id, candidates.proposal_id),
-                   confidence = excluded.confidence",
-                rusqlite::params![
-                    record.candidate_id,
-                    record.kind,
-                    record.source_id,
-                    record.extraction_id,
-                    record.status,
-                    record.proposal_id,
-                    record.confidence
-                ],
-            )
-            .map_err(other_error)?;
-        Ok(())
-    }
-
-    pub fn get_candidate(&self, candidate_id: &str) -> Result<Option<CandidateRecord>, ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        connection
-            .query_row(
-                "SELECT candidate_id, kind, source_id, extraction_id, status, proposal_id, confidence FROM candidates WHERE candidate_id = ?1",
-                [candidate_id],
-                map_candidate,
-            )
-            .optional()
-            .map_err(other_error)
-    }
-
-    pub fn list_candidates(&self) -> Result<Vec<CandidateRecord>, ConfigError> {
-        let connection = self.connection.lock().map_err(|_| lock_error())?;
-        let mut statement = connection
-            .prepare("SELECT candidate_id, kind, source_id, extraction_id, status, proposal_id, confidence FROM candidates ORDER BY candidate_id")
-            .map_err(other_error)?;
-        statement
-            .query_map([], map_candidate)
-            .map_err(other_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(other_error)
-    }
-}
-
-fn map_proposal(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProposalRecord> {
-    let affected_ids: String = row.get(8)?;
-    let evidence_chunk_ids: String = row.get(9)?;
-    let validation_errors: String = row.get(12)?;
-    Ok(ProposalRecord {
-        proposal_id: row.get(0)?,
-        kind: row.get(1)?,
-        status: row.get(2)?,
-        title: row.get(3)?,
-        candidate_id: row.get(4)?,
-        source_id: row.get(5)?,
-        target_page_id: row.get(6)?,
-        assertion_id: row.get(7)?,
-        affected_ids: serde_json::from_str(&affected_ids).map_err(json_conversion_error(8))?,
-        evidence_chunk_ids: serde_json::from_str(&evidence_chunk_ids)
-            .map_err(json_conversion_error(9))?,
-        validation_hash: row.get(10)?,
-        validation_result: row.get(11)?,
-        validation_errors: serde_json::from_str(&validation_errors)
-            .map_err(json_conversion_error(12))?,
-        application_result: row.get(13)?,
-        application_commit: row.get(14)?,
-        application_actor: row.get(15)?,
-        application_at: row.get(16)?,
-        application_error: row.get(17)?,
-        created_at: row.get(18)?,
-        updated_at: row.get(19)?,
-    })
-}
-
-fn map_assertion(row: &rusqlite::Row<'_>) -> rusqlite::Result<AssertionRecord> {
-    let evidence_chunk_ids: String = row.get(9)?;
-    let citations: String = row.get(10)?;
-    Ok(AssertionRecord {
-        assertion_id: row.get(0)?,
-        page_id: row.get(1)?,
-        candidate_id: row.get(2)?,
-        source_id: row.get(3)?,
-        label: row.get(4)?,
-        text: row.get(5)?,
-        status: row.get(6)?,
-        confidence: row.get(7)?,
-        classification: row.get(8)?,
-        evidence_chunk_ids: serde_json::from_str(&evidence_chunk_ids)
-            .map_err(json_conversion_error(9))?,
-        citations: serde_json::from_str(&citations).map_err(json_conversion_error(10))?,
-        created_at: row.get(11)?,
-        updated_at: row.get(12)?,
-    })
-}
-
-fn map_wiki_page(row: &rusqlite::Row<'_>) -> rusqlite::Result<WikiPageRecord> {
-    let topics: String = row.get(4)?;
-    Ok(WikiPageRecord {
-        page_id: row.get(0)?,
-        title: row.get(1)?,
-        language: row.get(2)?,
-        primary_area: row.get(3)?,
-        topics: serde_json::from_str(&topics).map_err(json_conversion_error(4))?,
-        sensitivity: row.get(5)?,
-        status: row.get(6)?,
-        assertion_count: row.get::<_, i64>(7)?.max(0) as usize,
-        content_sha256: row.get(8)?,
-        created_at: row.get(9)?,
-        updated_at: row.get(10)?,
-    })
-}
-
-fn map_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<CandidateRecord> {
-    Ok(CandidateRecord {
-        candidate_id: row.get(0)?,
-        kind: row.get(1)?,
-        source_id: row.get(2)?,
-        extraction_id: row.get(3)?,
-        status: row.get(4)?,
-        proposal_id: row.get(5)?,
-        confidence: row.get(6)?,
-    })
-}
-
-fn json_conversion_error(column: usize) -> impl Fn(serde_json::Error) -> rusqlite::Error + Copy {
-    move |error| {
-        rusqlite::Error::FromSqlConversionFailure(
-            column,
-            rusqlite::types::Type::Text,
-            Box::new(error),
-        )
-    }
-}
-
-fn lock_error() -> ConfigError {
-    ConfigError::Invalid("runtime index lock is unavailable".into())
 }

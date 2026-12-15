@@ -10,7 +10,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
     CandidatePromotionRequest, Config, ExtractionService, OpenAiCompatibleModelClient,
-    ProposalError, ProposalKind, ProposalService, ProposalStatus, RawIngestionService, RuntimeStore,
+    ProposalError, ProposalKind, ProposalService, ProposalStatus, RawIngestionService,
+    RuntimeStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -99,7 +100,14 @@ pub fn create_router(
         config.clone(),
         store.clone(),
     ));
-    create_router_with_extraction(config, token, store, ingestion, extraction, proposal_service)
+    create_router_with_extraction(
+        config,
+        token,
+        store,
+        ingestion,
+        extraction,
+        proposal_service,
+    )
 }
 
 pub fn create_router_with_extraction(
@@ -404,9 +412,9 @@ async fn proposals(
     Query(filter): Query<ProposalFilter>,
 ) -> Response {
     let status = match filter.status.as_deref() {
-        Some(value) => match ProposalStatus::parse(value) {
-            Some(status) => Some(status),
-            None => {
+        Some(value) => match value.parse::<ProposalStatus>() {
+            Ok(status) => Some(status),
+            Err(()) => {
                 return error_response(
                     "INVALID_PROPOSAL_FILTER",
                     &format!("unknown proposal status: {value}"),
@@ -417,9 +425,9 @@ async fn proposals(
         None => None,
     };
     let kind = match filter.kind.as_deref() {
-        Some(value) => match ProposalKind::parse(value) {
-            Some(kind) => Some(kind),
-            None => {
+        Some(value) => match value.parse::<ProposalKind>() {
+            Ok(kind) => Some(kind),
+            Err(()) => {
                 return error_response(
                     "INVALID_PROPOSAL_FILTER",
                     &format!("unknown proposal kind: {value}"),
@@ -472,15 +480,18 @@ async fn create_proposal(
             StatusCode::BAD_REQUEST,
         );
     }
-    let result = state.proposals.create_candidate_promotion(
-        CandidatePromotionRequest {
+    let result = state
+        .proposals
+        .create_candidate_promotion(CandidatePromotionRequest {
             candidate_id: request.candidate_id.clone(),
             target_page_id: request.target_page_id.clone(),
             new_page_title: request.new_page_title.clone(),
             reason: request.reason.clone(),
-            actor: request.actor.clone().unwrap_or_else(|| "local-user".to_string()),
-        },
-    );
+            actor: request
+                .actor
+                .clone()
+                .unwrap_or_else(|| "local-user".to_string()),
+        });
     match result {
         Ok(proposal) => envelope(
             json!({ "data": proposal, "error": Value::Null }),
@@ -636,13 +647,19 @@ fn proposal_error(error: &ProposalError) -> Response {
             &error.to_string(),
             StatusCode::NOT_FOUND,
         ),
-        ProposalError::Invalid { details, .. } => {
+        ProposalError::CandidateNotFound { .. } => error_response(
+            "CANDIDATE_NOT_FOUND",
+            &error.to_string(),
+            StatusCode::NOT_FOUND,
+        ),
+        ProposalError::Invalid { .. } => {
             let payload = json!({
                 "data": Value::Null,
                 "error": {
                     "code": "VALIDATION_FAILED",
                     "message": error.to_string(),
-                    "details": details
+                    "details": error
+                        .details()
                         .iter()
                         .map(|reason| json!({"reason": reason}))
                         .collect::<Vec<_>>()

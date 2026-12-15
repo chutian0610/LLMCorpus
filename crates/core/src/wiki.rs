@@ -4,22 +4,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     config::Sensitivity,
+    markdown::{split_frontmatter, split_sections},
     repo::{ConfigError, other_error},
 };
 
 pub const ASSERTIONS_SECTION: &str = "## Assertions";
 pub const SUMMARY_SECTION: &str = "## Summary";
+pub const SOURCES_SECTION: &str = "## Sources";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WikiPageFrontmatter {
     pub page_id: String,
     pub title: String,
+    #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default)]
     pub primary_area: Option<String>,
+    #[serde(default)]
     pub topics: Vec<String>,
+    #[serde(default)]
     pub sensitivity: Sensitivity,
+    #[serde(default = "default_status")]
     pub status: String,
+    #[serde(default)]
     pub created_at: String,
+    #[serde(default)]
     pub updated_at: String,
 }
 
@@ -38,7 +47,14 @@ pub struct WikiPageDocument {
     pub frontmatter: WikiPageFrontmatter,
     pub summary: String,
     pub assertions: Vec<AssertionBlock>,
+    pub sources: Vec<WikiPageSource>,
     pub tail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WikiPageSource {
+    pub source_id: String,
+    pub title: String,
 }
 
 impl WikiPageDocument {
@@ -64,6 +80,7 @@ impl WikiPageDocument {
             },
             summary: summary.into(),
             assertions: Vec::new(),
+            sources: Vec::new(),
             tail: default_tail(),
         }
     }
@@ -107,11 +124,17 @@ pub fn parse_wiki_page(content: &str) -> Result<WikiPageDocument, ConfigError> {
         .map(|(_, content)| parse_assertion_blocks(content))
         .transpose()?
         .unwrap_or_default();
+    let sources = sections
+        .iter()
+        .find(|(heading, _)| heading == SOURCES_SECTION)
+        .map(|(_, content)| parse_source_links(content))
+        .unwrap_or_default();
     let tail = render_tail(&sections);
     Ok(WikiPageDocument {
         frontmatter,
         summary,
         assertions,
+        sources,
         tail,
     })
 }
@@ -135,7 +158,15 @@ pub fn render_wiki_page(document: &WikiPageDocument) -> String {
         }
     }
     page.push_str(document.tail.trim_end());
-    page.push('\n');
+    page.push_str("\n\n");
+    page.push_str(&format!("{SOURCES_SECTION}\n\n"));
+    if document.sources.is_empty() {
+        page.push_str("_None_\n");
+    } else {
+        for source in &document.sources {
+            page.push_str(&format!("- [[{}|{}]]\n", source.source_id, source.title));
+        }
+    }
     page
 }
 
@@ -181,11 +212,7 @@ fn parse_assertion_blocks(content: &str) -> Result<Vec<AssertionBlock>, ConfigEr
     let mut blocks = Vec::new();
     let mut label: Option<String> = None;
     let mut body: Vec<&str> = Vec::new();
-    flush(
-        &mut label,
-        &mut body,
-        &mut blocks,
-    );
+    flush(&mut label, &mut body, &mut blocks);
     for line in content.lines() {
         let trimmed = line.trim();
         if let Some(heading) = trimmed.strip_prefix("### ") {
@@ -259,46 +286,11 @@ fn flush(label: &mut Option<String>, body: &mut Vec<&str>, blocks: &mut Vec<Asse
     body.clear();
 }
 
-fn split_frontmatter(content: &str) -> Result<(&str, &str), ConfigError> {
-    let content = content.trim_start();
-    let rest = content
-        .strip_prefix("---\n")
-        .or_else(|| content.strip_prefix("---\r\n"))
-        .ok_or_else(|| other_error("Wiki Page has no YAML frontmatter"))?;
-    let end = rest
-        .find("\n---")
-        .ok_or_else(|| other_error("Wiki Page frontmatter is unterminated"))?;
-    let frontmatter = &rest[..end];
-    let body = rest[end + 4..].trim_start_matches(['\n', '\r']);
-    Ok((frontmatter, body))
-}
-
-fn split_sections(body: &str) -> Vec<(String, String)> {
-    let mut sections: Vec<(String, String)> = Vec::new();
-    let mut heading: Option<String> = None;
-    let mut content = String::new();
-    for line in body.lines() {
-        if line.starts_with("## ") {
-            if let Some(heading) = heading.take() {
-                sections.push((heading, content.clone()));
-            }
-            heading = Some(line.trim().to_string());
-            content.clear();
-            continue;
-        }
-        content.push_str(line);
-        content.push('\n');
-    }
-    if let Some(heading) = heading {
-        sections.push((heading, content));
-    }
-    sections
-}
-
 fn render_tail(sections: &[(String, String)]) -> String {
     let mut tail = String::new();
     for (heading, content) in sections {
-        if heading == SUMMARY_SECTION || heading == ASSERTIONS_SECTION {
+        if heading == SUMMARY_SECTION || heading == ASSERTIONS_SECTION || heading == SOURCES_SECTION
+        {
             continue;
         }
         tail.push_str(heading);
@@ -316,9 +308,42 @@ fn default_tail() -> String {
     "## Relationships\n\n_None_\n\n## Disputes\n\n_None_\n".to_string()
 }
 
+fn parse_source_links(content: &str) -> Vec<WikiPageSource> {
+    let mut sources = Vec::new();
+    for line in content.lines() {
+        let Some(rest) = line.trim().strip_prefix("- [[") else {
+            continue;
+        };
+        let Some(end) = rest.find("]]") else {
+            continue;
+        };
+        let link = &rest[..end];
+        let (source_id, title) = match link.split_once('|') {
+            Some((source_id, title)) => (source_id.trim(), title.trim()),
+            None => (link.trim(), link.trim()),
+        };
+        if source_id.is_empty() {
+            continue;
+        }
+        sources.push(WikiPageSource {
+            source_id: source_id.to_string(),
+            title: title.to_string(),
+        });
+    }
+    sources
+}
+
 fn normalize(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+fn default_language() -> String {
+    "en".to_string()
+}
+
+fn default_status() -> String {
+    "active".to_string()
 }

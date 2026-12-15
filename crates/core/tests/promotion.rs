@@ -4,10 +4,10 @@ use std::{
 };
 
 use llmcorpus_core::{
-    ApplyFault, CandidatePromotionRequest, Config, ExtractionService, IngestionModelClient,
-    MemoryStorage, ModelCompletionRequest, ModelCompletionResponse, ModelUsage, ProposalError,
-    ProposalService, ProposalStatus, RawBlobStorage, RawIngestionService, RuntimeStore,
-    initialize_repository,
+    ApplicationResult, ApplyFault, CandidatePromotionRequest, Config, ExtractionService,
+    IngestionModelClient, MemoryStorage, ModelCompletionRequest, ModelCompletionResponse,
+    ModelUsage, ProposalError, ProposalService, ProposalStatus, RawBlobStorage,
+    RawIngestionService, RuntimeStore, initialize_repository,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -110,7 +110,7 @@ impl IngestionModelClient for StubModelClient {
     }
 }
 
-fn ingest_and_extract(system: &TestSystem) -> (String, String) {
+fn ingest_and_extract(system: &TestSystem) -> (String, Vec<String>) {
     let storage: Arc<dyn RawBlobStorage> = Arc::new(MemoryStorage::new());
     let ingestion = RawIngestionService::new(
         &system.repository,
@@ -126,6 +126,11 @@ fn ingest_and_extract(system: &TestSystem) -> (String, String) {
         "chunk_id": chunks[0].chunk_id,
         "content_sha256": chunks[0].content_sha256
     });
+    let second_citation = json!({
+        "chunk_set_id": chunks[1].chunk_set_id,
+        "chunk_id": chunks[1].chunk_id,
+        "content_sha256": chunks[1].content_sha256
+    });
     let content = json!({
         "title": "Example Evidence",
         "source_reference": "example.md",
@@ -138,6 +143,11 @@ fn ingest_and_extract(system: &TestSystem) -> (String, String) {
             "confidence": 0.9,
             "classification": "claim",
             "citations": [citation]
+        }, {
+            "text": "The example contains second evidence.",
+            "confidence": 0.7,
+            "classification": "claim",
+            "citations": [second_citation]
         }],
         "candidate_relationships": [],
         "candidate_classifications": ["technical-reference"]
@@ -154,8 +164,12 @@ fn ingest_and_extract(system: &TestSystem) -> (String, String) {
     );
     runtime.block_on(extraction.run_once()).unwrap();
     let source = system.store.list_sources().unwrap().remove(0);
-    let candidate_id = source.candidate_assertions[0].candidate_id.clone();
-    (source.source_id, candidate_id)
+    let candidate_ids = source
+        .candidate_assertions
+        .iter()
+        .map(|candidate| candidate.candidate_id.clone())
+        .collect();
+    (source.source_id, candidate_ids)
 }
 
 fn proposal_service(system: &TestSystem) -> ProposalService {
@@ -200,22 +214,23 @@ fn promotion_request(candidate_id: &str) -> CandidatePromotionRequest {
 }
 
 fn error_details(error: &ProposalError) -> Vec<String> {
-    match error {
-        ProposalError::Invalid { details, .. } => details.clone(),
-        _ => Vec::new(),
-    }
+    error.details()
 }
 
 #[test]
 fn approving_a_proposal_promotes_one_candidate_into_one_canonical_assertion() {
     let system = test_system();
-    let (source_id, candidate_id) = ingest_and_extract(&system);
+    let (source_id, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
         .unwrap();
     assert_eq!(proposal.status, ProposalStatus::Proposed);
-    assert_eq!(proposal.candidate_id.as_deref(), Some(candidate_id.as_str()));
+    assert_eq!(
+        proposal.candidate_id.as_deref(),
+        Some(candidate_id.as_str())
+    );
     assert_eq!(proposal.affected_ids.len(), 2);
 
     let before = commit_count(&system);
@@ -223,19 +238,19 @@ fn approving_a_proposal_promotes_one_candidate_into_one_canonical_assertion() {
     let outcome = runtime
         .block_on(service.approve(&proposal.proposal_id, "local-user"))
         .unwrap();
-    assert_eq!(outcome.result, "applied");
+    assert_eq!(outcome.result, ApplicationResult::Applied);
     assert_eq!(outcome.status, ProposalStatus::Applied);
     assert!(outcome.commit.is_some());
-    assert_eq!(commit_count(&system), before + 1, "approval creates one commit");
+    assert_eq!(
+        commit_count(&system),
+        before + 1,
+        "approval creates one commit"
+    );
 
     let page_id = outcome.page_id.unwrap();
-    let page = std::fs::read_to_string(
-        system
-            .repository
-            .join("wiki")
-            .join(format!("{page_id}.md")),
-    )
-    .unwrap();
+    let page =
+        std::fs::read_to_string(system.repository.join("wiki").join(format!("{page_id}.md")))
+            .unwrap();
     assert_eq!(page.matches("^as_").count(), 1, "page: {page}");
     assert!(page.contains("The example contains first evidence."));
 
@@ -246,7 +261,10 @@ fn approving_a_proposal_promotes_one_candidate_into_one_canonical_assertion() {
             .join(format!("{source_id}.md")),
     )
     .unwrap();
-    assert!(source.contains("lifecycle_status: accepted"), "source: {source}");
+    assert!(
+        source.contains("lifecycle_status: accepted"),
+        "source: {source}"
+    );
     assert!(
         source.contains(outcome.assertion_id.as_ref().unwrap()),
         "source: {source}"
@@ -254,18 +272,27 @@ fn approving_a_proposal_promotes_one_candidate_into_one_canonical_assertion() {
 
     let assertions = system.store.list_assertions().unwrap();
     assert_eq!(assertions.len(), 1);
-    assert_eq!(assertions[0].candidate_id.as_deref(), Some(candidate_id.as_str()));
+    assert_eq!(
+        assertions[0].candidate_id.as_deref(),
+        Some(candidate_id.as_str())
+    );
     assert_eq!(assertions[0].page_id, page_id);
     assert_eq!(assertions[0].evidence_chunk_ids.len(), 1);
-    let pages = system.store.list_wiki_pages().unwrap();
-    assert_eq!(pages.len(), 1);
-    assert_eq!(pages[0].assertion_count, 1);
+    let objects = system.store.list_objects().unwrap();
+    assert_eq!(objects.len(), 2);
+    let page = objects
+        .iter()
+        .find(|object| object.object_type == "wiki_page")
+        .unwrap();
+    assert_eq!(page.object_id, page_id);
+    assert_eq!(page.file_path, format!("wiki/{page_id}.md"));
 }
 
 #[test]
 fn a_new_wiki_page_and_its_first_assertion_are_applied_in_one_atomic_commit() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
@@ -307,7 +334,8 @@ fn a_new_wiki_page_and_its_first_assertion_are_applied_in_one_atomic_commit() {
 #[test]
 fn replaying_an_applied_proposal_does_not_create_a_second_commit() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
@@ -320,16 +348,21 @@ fn replaying_an_applied_proposal_does_not_create_a_second_commit() {
     let second = runtime
         .block_on(service.approve(&proposal.proposal_id, "local-user"))
         .unwrap();
-    assert_eq!(second.result, "applied");
+    assert_eq!(second.result, ApplicationResult::Applied);
     assert_eq!(second.commit, first.commit);
-    assert_eq!(commit_count(&system), after_first, "replay stays idempotent");
+    assert_eq!(
+        commit_count(&system),
+        after_first,
+        "replay stays idempotent"
+    );
     assert_eq!(system.store.list_assertions().unwrap().len(), 1);
 }
 
 #[test]
 fn a_crash_between_commit_and_index_update_recovers_without_a_second_commit() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system).with_apply_fault(ApplyFault::AfterCommitBeforeIndex);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
@@ -344,8 +377,12 @@ fn a_crash_between_commit_and_index_update_recovers_without_a_second_commit() {
     let outcome = runtime
         .block_on(recovered.approve(&proposal.proposal_id, "local-user"))
         .unwrap();
-    assert_eq!(outcome.result, "applied");
-    assert_eq!(commit_count(&system), after_crash, "recovery adds no commit");
+    assert_eq!(outcome.result, ApplicationResult::Applied);
+    assert_eq!(
+        commit_count(&system),
+        after_crash,
+        "recovery adds no commit"
+    );
     assert_eq!(system.store.list_assertions().unwrap().len(), 1);
     let proposals = recovered.list(None, None).unwrap();
     assert_eq!(proposals[0].status, ProposalStatus::Applied);
@@ -355,7 +392,8 @@ fn a_crash_between_commit_and_index_update_recovers_without_a_second_commit() {
 #[test]
 fn revalidation_rejects_a_proposal_whose_evidence_is_stale() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
@@ -376,7 +414,11 @@ fn revalidation_rejects_a_proposal_whose_evidence_is_stale() {
         .unwrap_err();
     let details = error_details(&error).join("; ");
     assert!(details.contains("hash mismatch"), "details: {details}");
-    assert_eq!(commit_count(&system), before, "a stale proposal applies nothing");
+    assert_eq!(
+        commit_count(&system),
+        before,
+        "a stale proposal applies nothing"
+    );
     assert!(system.store.list_assertions().unwrap().is_empty());
     let proposals = service.list(None, None).unwrap();
     assert_eq!(proposals[0].validation_result.as_deref(), Some("failed"));
@@ -386,7 +428,8 @@ fn revalidation_rejects_a_proposal_whose_evidence_is_stale() {
 #[test]
 fn a_failed_application_leaves_head_and_derived_indexes_coherent() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
@@ -399,7 +442,11 @@ fn a_failed_application_leaves_head_and_derived_indexes_coherent() {
         .unwrap_err();
     assert!(error.to_string().contains("could not be applied"));
     std::fs::remove_file(system.repository.join(".git/index.lock")).unwrap();
-    assert_eq!(commit_count(&system), before, "a failed application adds no commit");
+    assert_eq!(
+        commit_count(&system),
+        before,
+        "a failed application adds no commit"
+    );
     assert!(system.store.list_assertions().unwrap().is_empty());
     let proposals = service.list(None, None).unwrap();
     assert_eq!(proposals[0].status, ProposalStatus::Failed);
@@ -413,7 +460,8 @@ fn a_failed_application_leaves_head_and_derived_indexes_coherent() {
 #[test]
 fn rejecting_a_proposal_preserves_the_candidate_and_the_proposal_history() {
     let system = test_system();
-    let (source_id, candidate_id) = ingest_and_extract(&system);
+    let (source_id, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
@@ -422,13 +470,21 @@ fn rejecting_a_proposal_preserves_the_candidate_and_the_proposal_history() {
     let outcome = runtime
         .block_on(service.reject(&proposal.proposal_id, "local-user", "not yet"))
         .unwrap();
-    assert_eq!(outcome.result, "rejected");
+    assert_eq!(outcome.result, ApplicationResult::Rejected);
     assert_eq!(outcome.status, ProposalStatus::Rejected);
 
-    let proposals = service.list(None, Some(llmcorpus_core::ProposalKind::CandidateAssertionPromotion)).unwrap();
+    let proposals = service
+        .list(
+            None,
+            Some(llmcorpus_core::ProposalKind::CandidateAssertionPromotion),
+        )
+        .unwrap();
     assert_eq!(proposals.len(), 1);
     assert_eq!(proposals[0].status, ProposalStatus::Rejected);
-    assert_eq!(proposals[0].candidate_id.as_deref(), Some(candidate_id.as_str()));
+    assert_eq!(
+        proposals[0].candidate_id.as_deref(),
+        Some(candidate_id.as_str())
+    );
 
     let source = std::fs::read_to_string(
         system
@@ -445,14 +501,18 @@ fn rejecting_a_proposal_preserves_the_candidate_and_the_proposal_history() {
 #[test]
 fn proposals_are_listed_by_status_and_kind() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     service
         .create_candidate_promotion(promotion_request(&candidate_id))
         .unwrap();
     let proposed = service.list(Some(ProposalStatus::Proposed), None).unwrap();
     assert_eq!(proposed.len(), 1);
-    assert_eq!(proposed[0].kind, llmcorpus_core::ProposalKind::CandidateAssertionPromotion);
+    assert_eq!(
+        proposed[0].kind,
+        llmcorpus_core::ProposalKind::CandidateAssertionPromotion
+    );
     let applied = service.list(Some(ProposalStatus::Applied), None).unwrap();
     assert!(applied.is_empty());
     let other_kind = service
@@ -464,7 +524,8 @@ fn proposals_are_listed_by_status_and_kind() {
 #[test]
 fn a_candidate_assertion_is_promoted_only_once() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
@@ -474,15 +535,59 @@ fn a_candidate_assertion_is_promoted_only_once() {
         .block_on(service.approve(&proposal.proposal_id, "local-user"))
         .unwrap();
     let second = service.create_candidate_promotion(promotion_request(&candidate_id));
-    assert!(second.is_err(), "an accepted candidate cannot be proposed twice");
+    assert!(
+        second.is_err(),
+        "an accepted candidate cannot be proposed twice"
+    );
     let assertions = system.store.list_assertions().unwrap();
     assert_eq!(assertions.len(), 1);
 }
 
 #[test]
+fn two_candidates_from_one_source_are_promoted_into_one_page() {
+    let system = test_system();
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    assert_eq!(candidate_ids.len(), 2);
+    let service = proposal_service(&system);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+
+    let first = service
+        .create_candidate_promotion(promotion_request(&candidate_ids[0]))
+        .unwrap();
+    let first_outcome = runtime
+        .block_on(service.approve(&first.proposal_id, "local-user"))
+        .unwrap();
+    let page_id = first_outcome.page_id.unwrap();
+
+    let second = service
+        .create_candidate_promotion(CandidatePromotionRequest {
+            candidate_id: candidate_ids[1].clone(),
+            target_page_id: Some(page_id.clone()),
+            new_page_title: None,
+            reason: None,
+            actor: "local-user".to_string(),
+        })
+        .unwrap();
+    let second_outcome = runtime
+        .block_on(service.approve(&second.proposal_id, "local-user"))
+        .unwrap();
+    assert_eq!(second_outcome.result, ApplicationResult::Applied);
+
+    let page =
+        std::fs::read_to_string(system.repository.join("wiki").join(format!("{page_id}.md")))
+            .unwrap();
+    assert_eq!(page.matches("^as_").count(), 2, "page: {page}");
+    let assertions = system.store.list_assertions().unwrap();
+    assert_eq!(assertions.len(), 2);
+    assert_eq!(assertions[0].page_id, page_id);
+    assert_eq!(assertions[1].page_id, page_id);
+}
+
+#[test]
 fn a_candidate_marked_as_a_suspected_duplicate_cannot_be_proposed() {
     let system = test_system();
-    let (source_id, candidate_id) = ingest_and_extract(&system);
+    let (source_id, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let source_path = system
         .repository
         .join("sources")
@@ -506,7 +611,8 @@ fn a_candidate_marked_as_a_suspected_duplicate_cannot_be_proposed() {
 #[test]
 fn an_existing_wiki_page_receives_the_promoted_assertion() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let page_id = "page_01EXAMPLEULID00000000";
     std::fs::write(
         system.repository.join(format!("wiki/{page_id}.md")),
@@ -529,13 +635,9 @@ fn an_existing_wiki_page_receives_the_promoted_assertion() {
         .block_on(service.approve(&proposal.proposal_id, "local-user"))
         .unwrap();
     assert_eq!(outcome.page_id.as_deref(), Some(page_id));
-    let page = std::fs::read_to_string(
-        system
-            .repository
-            .join("wiki")
-            .join(format!("{page_id}.md")),
-    )
-    .unwrap();
+    let page =
+        std::fs::read_to_string(system.repository.join("wiki").join(format!("{page_id}.md")))
+            .unwrap();
     assert_eq!(page.matches("^as_").count(), 1, "page: {page}");
     assert!(page.contains("# Related Topic"));
 }
@@ -543,7 +645,8 @@ fn an_existing_wiki_page_receives_the_promoted_assertion() {
 #[test]
 fn a_changed_target_page_makes_the_patch_ambiguous() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let page_id = "page_01EXAMPLEULID00000000";
     let page_path = system.repository.join(format!("wiki/{page_id}.md"));
     std::fs::write(
@@ -573,21 +676,126 @@ fn a_changed_target_page_makes_the_patch_ambiguous() {
     assert!(details.contains("ambiguous"), "details: {details}");
     assert_eq!(commit_count(&system), before);
     assert!(system.store.list_assertions().unwrap().is_empty());
+    let proposals = service.list(None, None).unwrap();
+    assert_eq!(proposals[0].status, ProposalStatus::Obsolete);
+}
+
+#[test]
+fn a_canonical_assertion_is_not_copied_into_another_page() {
+    let system = test_system();
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let service = proposal_service(&system);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let other_page_id = "page_01EXAMPLEULID00000001";
+    std::fs::write(
+        system
+            .repository
+            .join("wiki")
+            .join(format!("{other_page_id}.md")),
+        "---\npage_id: page_01EXAMPLEULID00000001\ntitle: Another Topic\n---\n\n# Another Topic\n\n## Summary\n\nAnother summary.\n\n## Assertions\n\n### The example contains second evidence.\n\nThe example contains second evidence.\n\n^as_01EXAMPLEULID00000000001\n\n## Relationships\n\n_None_\n\n## Disputes\n\n_None_\n\n## Sources\n\n_None_\n",
+    )
+    .unwrap();
+    let second = service
+        .create_candidate_promotion(CandidatePromotionRequest {
+            candidate_id: candidate_ids[1].clone(),
+            target_page_id: None,
+            new_page_title: Some("Example Evidence".to_string()),
+            reason: None,
+            actor: "local-user".to_string(),
+        })
+        .unwrap();
+    let error = runtime
+        .block_on(service.approve(&second.proposal_id, "local-user"))
+        .unwrap_err();
+    let details = error_details(&error).join("; ");
+    assert!(
+        details.contains("already a canonical assertion on page"),
+        "details: {details}"
+    );
+    assert!(system.store.list_assertions().unwrap().is_empty());
+}
+
+#[test]
+fn the_applied_commit_records_the_proposal_and_the_approver() {
+    let system = test_system();
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let service = proposal_service(&system);
+    let proposal = service
+        .create_candidate_promotion(promotion_request(&candidate_ids[0]))
+        .unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let outcome = runtime
+        .block_on(service.approve(&proposal.proposal_id, "local-user"))
+        .unwrap();
+    let message = git_output(
+        &system,
+        &["log", "-1", "--format=%B", &outcome.commit.unwrap()],
+    );
+    assert!(
+        message.contains(&proposal.proposal_id),
+        "message: {message}"
+    );
+    assert!(
+        message.contains("approved_by: local-user"),
+        "message: {message}"
+    );
+}
+
+#[test]
+fn the_promoted_page_links_its_source() {
+    let system = test_system();
+    let (source_id, candidate_ids) = ingest_and_extract(&system);
+    let service = proposal_service(&system);
+    let proposal = service
+        .create_candidate_promotion(promotion_request(&candidate_ids[0]))
+        .unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let outcome = runtime
+        .block_on(service.approve(&proposal.proposal_id, "local-user"))
+        .unwrap();
+    let page = std::fs::read_to_string(
+        system
+            .repository
+            .join("wiki")
+            .join(format!("{}.md", outcome.page_id.unwrap())),
+    )
+    .unwrap();
+    assert!(page.contains("## Sources"), "page: {page}");
+    assert!(page.contains(&source_id), "page: {page}");
+    let sections = [
+        "## Summary",
+        "## Assertions",
+        "## Relationships",
+        "## Disputes",
+        "## Sources",
+    ];
+    let mut position = 0;
+    for section in sections {
+        let found = page[position..]
+            .find(section)
+            .unwrap_or_else(|| panic!("the page misses {section}: {page}"));
+        position += found;
+    }
 }
 
 #[test]
 fn the_proposal_record_carries_reason_evidence_and_before_after_state() {
     let system = test_system();
-    let (_, candidate_id) = ingest_and_extract(&system);
+    let (_, candidate_ids) = ingest_and_extract(&system);
+    let candidate_id = candidate_ids[0].clone();
     let service = proposal_service(&system);
     let proposal = service
         .create_candidate_promotion(promotion_request(&candidate_id))
         .unwrap();
     assert!(proposal.reason.contains("first evidence claim"));
     assert!(proposal.evidence.contains(&candidate_id) || proposal.evidence.contains("chunk_"));
-    assert!(proposal.before.contains("sha256"));
+    assert!(proposal.before.contains("(absent)"));
     assert!(proposal.after.contains("## Assertions"));
-    assert!(proposal.after.contains("The example contains first evidence."));
+    assert!(
+        proposal
+            .after
+            .contains("The example contains first evidence.")
+    );
     assert!(proposal.validation_hash.is_some());
     let file = std::fs::read_to_string(
         system
@@ -614,5 +822,8 @@ fn the_proposal_record_carries_reason_evidence_and_before_after_state() {
     .unwrap();
     assert_eq!(parsed["kind"], "candidate_assertion_promotion");
     assert_eq!(parsed["status"], "proposed");
-    assert_eq!(parsed["target"]["assertion_id"], proposal.target.assertion_id);
+    assert_eq!(
+        parsed["target"]["assertion_id"],
+        proposal.target.assertion_id
+    );
 }

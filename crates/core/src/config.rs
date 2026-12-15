@@ -51,9 +51,10 @@ pub struct TasksConfig {
     pub backoff_max_seconds: u64,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
+    #[default]
     LocalOnly,
     Private,
     Public,

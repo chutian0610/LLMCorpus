@@ -4,6 +4,8 @@ pub mod extraction;
 pub mod git;
 pub mod ids;
 pub mod ingestion;
+pub mod markdown;
+pub mod proposal_index;
 pub mod proposals;
 pub mod repo;
 pub mod runtime;
@@ -28,11 +30,12 @@ pub use extraction::{
 pub use ids::StableId;
 pub use ingestion::{RawIngestionReport, RawIngestionService};
 pub use proposals::{
-    ApplyFault, AssertionRecord, CandidatePromotionRequest, CandidateRecord, ProposalApplication,
-    ProposalApplicationOutcome, ProposalDocument, ProposalError, ProposalFrontmatter, ProposalKind,
-    ProposalRecord, ProposalService, ProposalStatus, ProposalTarget, ProposalView, WikiPageRecord,
+    ApplicationResult, ApplyFault, AssertionRecord, CandidatePromotionRequest, CandidateRecord,
+    ObjectRecord, ProposalApplication, ProposalApplicationOutcome, ProposalDocument, ProposalError,
+    ProposalFrontmatter, ProposalKind, ProposalRecord, ProposalService, ProposalStatus,
+    ProposalTarget, ProposalView,
 };
 pub use repo::{ConfigError, api_token_path, generate_api_token, initialize_repository};
 pub use runtime::{DaemonLock, RuntimeStatus, RuntimeStore};
 pub use storage::{DisabledStorage, FailingStorage, MemoryStorage, RawBlobStorage, WebDavStorage};
-pub use wiki::{AssertionBlock, WikiPageDocument, WikiPageFrontmatter};
+pub use wiki::{AssertionBlock, WikiPageDocument, WikiPageFrontmatter, WikiPageSource};
