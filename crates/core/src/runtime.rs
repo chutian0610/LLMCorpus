@@ -12,11 +12,12 @@ use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
+pub const RUNTIME_SCHEMA_VERSION: i32 = 2;
 
 #[derive(Clone)]
 pub struct RuntimeStore {
-    runtime_home: PathBuf,
-    connection: Arc<Mutex<Connection>>,
+    pub(crate) runtime_home: PathBuf,
+    pub(crate) connection: Arc<Mutex<Connection>>,
 }
 
 impl RuntimeStore {
@@ -69,11 +70,35 @@ impl RuntimeStore {
                         last_error TEXT,
                         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                     );
-                    PRAGMA user_version = 1;
+                    CREATE TABLE IF NOT EXISTS chunk_sets (
+                        chunk_set_id TEXT PRIMARY KEY,
+                        original_raw_id TEXT NOT NULL,
+                        readable_raw_id TEXT NOT NULL,
+                        algorithm TEXT NOT NULL,
+                        source_sha256 TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        chunk_count INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS chunks (
+                        chunk_id TEXT PRIMARY KEY,
+                        chunk_set_id TEXT NOT NULL REFERENCES chunk_sets(chunk_set_id),
+                        original_raw_id TEXT NOT NULL,
+                        readable_raw_id TEXT NOT NULL,
+                        ordinal INTEGER NOT NULL,
+                        heading_path_json TEXT NOT NULL,
+                        byte_start INTEGER NOT NULL,
+                        byte_end INTEGER NOT NULL,
+                        content_sha256 TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        UNIQUE(chunk_set_id, ordinal)
+                    );
+                    CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks(chunk_set_id, ordinal);
+                    CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
+                    PRAGMA user_version = 2;
                     "#,
                 )
                 .map_err(other_error)?;
-        } else if found == crate::config::APPLICATION_SCHEMA_VERSION {
+        } else if found == 1 {
             let has_origin_json: bool = connection
                 .prepare("PRAGMA table_info(raws)")
                 .map_err(other_error)?
@@ -88,7 +113,38 @@ impl RuntimeStore {
                 )
                 .map_err(other_error)?;
             }
-        } else if found != crate::config::APPLICATION_SCHEMA_VERSION {
+            connection
+                .execute_batch(
+                    r#"
+                    CREATE TABLE IF NOT EXISTS chunk_sets (
+                        chunk_set_id TEXT PRIMARY KEY,
+                        original_raw_id TEXT NOT NULL,
+                        readable_raw_id TEXT NOT NULL,
+                        algorithm TEXT NOT NULL,
+                        source_sha256 TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        chunk_count INTEGER NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS chunks (
+                        chunk_id TEXT PRIMARY KEY,
+                        chunk_set_id TEXT NOT NULL REFERENCES chunk_sets(chunk_set_id),
+                        original_raw_id TEXT NOT NULL,
+                        readable_raw_id TEXT NOT NULL,
+                        ordinal INTEGER NOT NULL,
+                        heading_path_json TEXT NOT NULL,
+                        byte_start INTEGER NOT NULL,
+                        byte_end INTEGER NOT NULL,
+                        content_sha256 TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        UNIQUE(chunk_set_id, ordinal)
+                    );
+                    CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks(chunk_set_id, ordinal);
+                    CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
+                    PRAGMA user_version = 2;
+                    "#,
+                )
+                .map_err(other_error)?;
+        } else if found != RUNTIME_SCHEMA_VERSION {
             return Err(ConfigError::Other(anyhow::anyhow!(
                 "runtime schema version {found} is incompatible; migrate or rebuild the runtime index"
             )));
@@ -122,8 +178,20 @@ impl RuntimeStore {
             schema_version: self.schema_version()?,
             daemon_id: daemon_id.to_string(),
             runtime_home: self.runtime_home.to_string_lossy().into_owned(),
-            index_ready,
+            index_ready: index_ready && self.schema_version()? == RUNTIME_SCHEMA_VERSION,
         })
+    }
+}
+
+impl RuntimeStore {
+    pub fn reset_projections(&self) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .execute_batch(
+                "DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
+            )
+            .map_err(other_error)?;
+        Ok(())
     }
 }
 

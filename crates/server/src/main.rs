@@ -41,6 +41,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    RebuildIndex {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
     Daemon {
         #[arg(long, default_value = ".")]
         path: PathBuf,
@@ -112,7 +118,8 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             if let Ok(config) = &config_result {
                 configuration = true;
                 if let Ok(store) = RuntimeStore::open(&config.runtime.home) {
-                    index = store.schema_version()? == 1;
+                    index =
+                        store.schema_version()? == llmcorpus_core::runtime::RUNTIME_SCHEMA_VERSION;
                     lock = DaemonLock::acquire(&config.runtime.home).is_ok();
                 }
                 model_reachable = model_endpoint_reachable(&config.model.endpoint);
@@ -169,11 +176,33 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                 anyhow::bail!("doctor found an unhealthy component");
             }
         }
+        Command::RebuildIndex { path, json } => {
+            let config = Config::load(&path).context("load configuration")?;
+            let _lock = DaemonLock::acquire(&config.runtime.home)?;
+            let store = RuntimeStore::open(&config.runtime.home)?;
+            let storage: Arc<dyn RawBlobStorage> = Arc::new(DisabledStorage);
+            let ingestion = RawIngestionService::new(
+                path.canonicalize()?,
+                config.clone(),
+                store.clone(),
+                storage,
+            );
+            let report = ingestion.rebuild_index().await?;
+            let payload = json!({ "data": report, "error": null });
+            if json {
+                println!("{payload}");
+            } else {
+                println!("Raws: {}", report.raw_count);
+                println!("Chunk Sets: {}", report.chunk_set_count);
+                println!("Chunks: {}", report.chunk_count);
+                println!("Tasks: {}", report.task_count);
+            }
+        }
         Command::Daemon { path } => {
             let config = Config::load(&path)?;
             let _lock = DaemonLock::acquire(&config.runtime.home)?;
             let store = RuntimeStore::open(&config.runtime.home)?;
-            if store.schema_version()? != 1 {
+            if store.schema_version()? != llmcorpus_core::runtime::RUNTIME_SCHEMA_VERSION {
                 anyhow::bail!(
                     "runtime schema version is incompatible; migrate or rebuild the runtime index"
                 );

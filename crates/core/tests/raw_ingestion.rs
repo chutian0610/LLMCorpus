@@ -132,7 +132,8 @@ fn identical_content_under_new_filename_deduplicates() {
         .output()
         .unwrap();
     let output = String::from_utf8_lossy(&commits.stdout);
-    assert_eq!(output.lines().count(), 1);
+    assert_eq!(output.lines().count(), 2);
+    assert!(output.contains("chore(chunks): commit"));
 }
 
 #[test]
@@ -315,6 +316,7 @@ fn raw_manifests_rebuild_runtime_state_without_duplicate_authority() {
         .output()
         .unwrap();
     let output = String::from_utf8_lossy(&commits.stdout);
-    assert_eq!(output.lines().count(), 1);
+    assert_eq!(output.lines().count(), 2);
+    assert!(output.contains("chore(chunks): commit"));
     let _ = workspace;
 }

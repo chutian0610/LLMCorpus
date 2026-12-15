@@ -19,6 +19,19 @@ type RawRecord = {
   deduplication_state: string;
 };
 
+type ChunkRecord = {
+  chunk_id: string;
+  chunk_set_id: string;
+  original_raw_id: string;
+  readable_raw_id: string;
+  ordinal: number;
+  heading_path: string[];
+  byte_start: number;
+  byte_end: number;
+  content_sha256: string;
+  text: string;
+};
+
 type TaskRecord = {
   task_key: string;
   related_raw_id: string;
@@ -81,6 +94,18 @@ export default function App() {
     queryKey: ["tasks", submittedToken],
     retry: false,
   });
+  const chunksQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<ChunkRecord[]> => {
+      const payload = await fetchEnvelope<ChunkRecord[]>(
+        "/api/v1/chunks",
+        submittedToken,
+      );
+      return payload.data ?? [];
+    },
+    queryKey: ["chunks", submittedToken],
+    retry: false,
+  });
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -118,6 +143,22 @@ export default function App() {
       ) : (
         <pre>Not connected</pre>
       )}
+      <section>
+        <h2>Chunks</h2>
+        {chunksQuery.data?.map((chunk) => (
+          <article key={chunk.chunk_id}>
+            <span>{chunk.chunk_id}</span>
+            <span>{`Chunk Set ${chunk.chunk_set_id}`}</span>
+            <span>{`Original Raw ${chunk.original_raw_id}`}</span>
+            <span>{`Readable Raw ${chunk.readable_raw_id}`}</span>
+            <span>{`Heading ${chunk.heading_path.join(" > ") || "root"}`}</span>
+            <span>{`Ordinal ${chunk.ordinal}`}</span>
+            <span>{`Bytes ${chunk.byte_start}–${chunk.byte_end}`}</span>
+            <span>{`SHA-256 ${chunk.content_sha256}`}</span>
+            <pre>{chunk.text}</pre>
+          </article>
+        ))}
+      </section>
       <section>
         <h2>Raw evidence</h2>
         {rawsQuery.data?.map((raw) => (

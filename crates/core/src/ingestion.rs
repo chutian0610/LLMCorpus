@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    chunks::{CHUNKING_ALGORITHM, ChunkSetManifest},
     config::Config,
     ids::StableId,
     repo::ConfigError,
@@ -23,6 +24,14 @@ pub struct RawIngestionReport {
     pub deduplicated: Vec<RawRecord>,
     pub invalid: Vec<String>,
     pub unstable: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RebuildIndexReport {
+    pub raw_count: usize,
+    pub chunk_set_count: usize,
+    pub chunk_count: usize,
+    pub task_count: usize,
 }
 
 pub struct RawIngestionService {
@@ -111,7 +120,7 @@ impl RawIngestionService {
                     manifest.raw_id, existing.raw_id
                 )));
             }
-            self.store.upsert_authoritative_raw(&RawRecord {
+            let raw_record = RawRecord {
                 raw_id: manifest.raw_id.clone(),
                 original_filename: manifest.original_filename.clone(),
                 origin: manifest.origin.clone(),
@@ -123,11 +132,13 @@ impl RawIngestionService {
                 storage_key: manifest.storage.key.clone(),
                 deduplication_state: "canonical".to_string(),
                 manifest_committed: true,
-            })?;
+            };
+            self.store.upsert_authoritative_raw(&raw_record)?;
             let task_key = format!("original_raw:{}", manifest.raw_id);
             self.store.upsert_task(&task_key, &manifest.raw_id)?;
             self.store
                 .record_task_result(&task_key, &manifest.raw_id, "completed", None)?;
+            self.ensure_chunk_set(&raw_record, None).await?;
         }
         Ok(())
     }
@@ -191,6 +202,7 @@ impl RawIngestionService {
                 if task.state == "completed" {
                     let mut deduplicated = raw.clone();
                     deduplicated.deduplication_state = "deduplicated".to_string();
+                    self.ensure_chunk_set(&raw, None).await?;
                     report.deduplicated.push(deduplicated);
                     return Ok(());
                 }
@@ -302,6 +314,7 @@ impl RawIngestionService {
         let mut completed = raw.clone();
         completed.upload_state = "uploaded".to_string();
         completed.manifest_committed = true;
+        self.ensure_chunk_set(&raw, Some(&content)).await?;
         self.store.mark_manifest_committed(&raw.raw_id)?;
         self.store
             .record_task_result(&task.task_key, &raw.raw_id, "completed", None)?;
@@ -315,6 +328,107 @@ impl RawIngestionService {
 
     fn runtime_home(&self) -> PathBuf {
         self.config.runtime.home.clone()
+    }
+
+    async fn ensure_chunk_set(
+        &self,
+        raw: &RawRecord,
+        content: Option<&[u8]>,
+    ) -> Result<(), ConfigError> {
+        let raw_manifest_dir = self.repository.join("chunks").join(&raw.raw_id);
+        tokio::fs::create_dir_all(&raw_manifest_dir)
+            .await
+            .map_err(crate::repo::other_error)?;
+        let mut entries = tokio::fs::read_dir(&raw_manifest_dir)
+            .await
+            .map_err(crate::repo::other_error)?;
+        let mut manifest_paths = Vec::new();
+        while let Some(entry) = entries
+            .next_entry()
+            .await
+            .map_err(crate::repo::other_error)?
+        {
+            let path = entry.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "yaml")
+            {
+                manifest_paths.push(path);
+            }
+        }
+        manifest_paths.sort();
+        for path in manifest_paths {
+            let yaml = tokio::fs::read_to_string(&path)
+                .await
+                .map_err(crate::repo::other_error)?;
+            let manifest: ChunkSetManifest =
+                serde_yaml::from_str(&yaml).map_err(crate::repo::other_error)?;
+            manifest.validate()?;
+            if manifest.original_raw_id != raw.raw_id
+                || manifest.readable_raw_id != raw.raw_id
+                || manifest.source_sha256 != raw.content_sha256
+            {
+                return Err(crate::repo::other_error(format!(
+                    "Chunk manifest {} has invalid Raw lineage",
+                    path.display()
+                )));
+            }
+            if manifest.algorithm == CHUNKING_ALGORITHM
+                && manifest.source_sha256 == raw.content_sha256
+            {
+                self.store.save_chunk_set(&manifest)?;
+                commit_authoritative_file(
+                    &self.repository,
+                    &path,
+                    &self.config,
+                    &format!("chore(chunks): commit {}", manifest.chunk_set_id),
+                )?;
+                return Ok(());
+            }
+        }
+
+        let content = match content {
+            Some(content) => content.to_vec(),
+            None => {
+                let cache_path = raw_cache_path(&self.config.runtime.home, &raw.storage_key);
+                tokio::fs::read(&cache_path)
+                    .await
+                    .map_err(crate::repo::other_error)?
+            }
+        };
+        let source = std::str::from_utf8(&content)
+            .map_err(|_| crate::repo::other_error("Raw artifact is not UTF-8 Markdown"))?;
+        let chunk_set_id = StableId::generate("chunkset_")?;
+        let manifest = ChunkSetManifest::new(
+            &raw.raw_id,
+            &raw.raw_id,
+            &chunk_set_id,
+            source,
+            Utc::now().to_rfc3339(),
+        )?;
+        let manifest_path = raw_manifest_dir.join(format!("{}.yaml", manifest.chunk_set_id));
+        let yaml = serde_yaml::to_string(&manifest).map_err(crate::repo::other_error)?;
+        tokio::fs::write(&manifest_path, yaml)
+            .await
+            .map_err(crate::repo::other_error)?;
+        self.store.save_chunk_set(&manifest)?;
+        commit_authoritative_file(
+            &self.repository,
+            &manifest_path,
+            &self.config,
+            &format!("chore(chunks): commit {}", manifest.chunk_set_id),
+        )
+    }
+
+    pub async fn rebuild_index(&self) -> Result<RebuildIndexReport, ConfigError> {
+        self.store.reset_projections()?;
+        self.reconcile_manifests().await?;
+        Ok(RebuildIndexReport {
+            raw_count: self.store.list_raws()?.len(),
+            chunk_set_count: self.store.list_chunk_sets()?.len(),
+            chunk_count: self.store.list_chunks()?.len(),
+            task_count: self.store.list_tasks()?.len(),
+        })
     }
 }
 
@@ -399,6 +513,31 @@ fn commit_raw_manifest(
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();
+    commit_authoritative_file(
+        repository,
+        manifest_path,
+        config,
+        &format!("chore(raw): capture {raw_id}"),
+    )
+}
+
+fn commit_authoritative_file(
+    repository: &Path,
+    file_path: &Path,
+    config: &Config,
+    message: &str,
+) -> Result<(), ConfigError> {
+    let relative = file_path
+        .strip_prefix(repository)
+        .map_err(crate::repo::other_error)?;
+    run_git(repository, ["add", &relative.to_string_lossy()])?;
+    let status = run_git(
+        repository,
+        ["status", "--porcelain", "--", &relative.to_string_lossy()],
+    )?;
+    if String::from_utf8_lossy(&status.stdout).trim().is_empty() {
+        return Ok(());
+    }
     run_git(
         repository,
         [
@@ -408,10 +547,16 @@ fn commit_raw_manifest(
             &format!("user.email={}", config.git_sync.author_email),
             "commit",
             "-m",
-            &format!("chore(raw): capture {raw_id}"),
+            message,
         ],
     )?;
     Ok(())
+}
+
+fn raw_cache_path(runtime_home: &Path, storage_key: &str) -> PathBuf {
+    runtime_home
+        .join("raw-blobs")
+        .join(storage_key.replace('/', "_"))
 }
 
 fn run_git<const ARGUMENT_COUNT: usize>(

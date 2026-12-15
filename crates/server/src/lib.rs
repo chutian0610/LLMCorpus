@@ -1,5 +1,5 @@
 use axum::{
-    Router,
+    Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
@@ -63,10 +63,104 @@ pub fn create_router(
         .route("/api/v1/raw-inbox/scan", post(scan))
         .route("/api/v1/raws", get(raws))
         .route("/api/v1/raws/{raw_id}", get(raw))
+        .route("/api/v1/chunks", get(chunks))
+        .route("/api/v1/chunks/{chunk_id}", get(chunk))
+        .route("/api/v1/chunk-sets/{chunk_set_id}", get(chunk_set))
+        .route("/api/v1/citations/validate", post(validate_citations))
         .route("/api/v1/tasks", get(tasks))
         .route("/api/v1/openapi.json", get(openapi))
         .fallback(static_asset)
         .with_state(state)
+}
+
+async fn chunks(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.list_chunks() {
+        Ok(chunks) => envelope(
+            json!({ "data": chunks, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "CHUNKS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn chunk(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(chunk_id): Path<String>,
+) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.get_chunk(&chunk_id) {
+        Ok(Some(chunk)) => envelope(
+            json!({ "data": chunk, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "CHUNK_NOT_FOUND",
+            "Chunk does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "CHUNK_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn chunk_set(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(chunk_set_id): Path<String>,
+) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.get_chunk_set(&chunk_set_id) {
+        Ok(Some(chunk_set)) => envelope(
+            json!({ "data": chunk_set, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "CHUNK_SET_NOT_FOUND",
+            "Chunk Set does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "CHUNK_SET_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn validate_citations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(references): Json<Vec<llmcorpus_core::CitationReference>>,
+) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.validate_citations(&references) {
+        Ok(()) => envelope(
+            json!({ "data": {"valid": true, "count": references.len()}, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "CITATION_INVALID",
+            &error.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    }
 }
 
 async fn health() -> &'static str {
@@ -169,7 +263,7 @@ pub fn system_status(
         schema_version,
         daemon_id: config.runtime.daemon_id.clone(),
         runtime_home: config.runtime.home.to_string_lossy().into_owned(),
-        index_ready: schema_version == 1,
+        index_ready: schema_version == llmcorpus_core::runtime::RUNTIME_SCHEMA_VERSION,
         repository: "ready".to_string(),
         task_queue: if store.list_tasks()?.is_empty() {
             "ready"

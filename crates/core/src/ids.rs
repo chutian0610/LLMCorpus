@@ -1,5 +1,7 @@
 use std::fmt;
 
+use sha2::Digest;
+
 use ulid::Ulid;
 
 const FORBIDDEN_ULID_CHARACTERS: &[u8] = b"ILOU";
@@ -18,6 +20,31 @@ impl StableId {
         }
         Ok(Self {
             value: format!("{prefix}{}", Ulid::new()),
+        })
+    }
+
+    pub fn deterministic(prefix: &str, identity: &[u8]) -> Result<Self, crate::repo::ConfigError> {
+        if !is_valid_prefix(prefix) {
+            return Err(crate::repo::ConfigError::Invalid(format!(
+                "invalid Stable ID prefix: {prefix}"
+            )));
+        }
+        let mut hasher = sha2::Sha256::new();
+        hasher.update(prefix);
+        hasher.update([0]);
+        hasher.update(identity);
+        let digest = hasher.finalize();
+        let mut timestamp_bytes = [0_u8; 8];
+        timestamp_bytes[2..].copy_from_slice(&digest[..6]);
+        let timestamp_ms = u64::from_be_bytes(timestamp_bytes);
+        let mut randomness_bytes = [0_u8; 16];
+        randomness_bytes[6..].copy_from_slice(&digest[16..26]);
+        let randomness = u128::from_be_bytes(randomness_bytes);
+        Ok(Self {
+            value: format!(
+                "{prefix}{}",
+                ulid::Ulid::from_parts(timestamp_ms, randomness)
+            ),
         })
     }
 
