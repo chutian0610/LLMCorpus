@@ -12,7 +12,7 @@ use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 3;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 4;
 
 const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                     CREATE TABLE IF NOT EXISTS sources (
@@ -56,6 +56,68 @@ const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                         response_path TEXT NOT NULL,
                         normalized_output_json TEXT
                     );
+"#;
+
+const PROMOTION_SCHEMA_SQL: &str = r#"
+                    CREATE TABLE IF NOT EXISTS proposals (
+                        proposal_id TEXT PRIMARY KEY,
+                        kind TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        candidate_id TEXT,
+                        source_id TEXT,
+                        target_page_id TEXT,
+                        assertion_id TEXT,
+                        affected_ids_json TEXT NOT NULL,
+                        evidence_chunk_ids_json TEXT NOT NULL,
+                        validation_hash TEXT,
+                        validation_result TEXT,
+                        validation_errors_json TEXT NOT NULL,
+                        application_result TEXT,
+                        application_commit TEXT,
+                        application_actor TEXT,
+                        application_at TEXT,
+                        application_error TEXT,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS assertions (
+                        assertion_id TEXT PRIMARY KEY,
+                        page_id TEXT NOT NULL,
+                        candidate_id TEXT,
+                        source_id TEXT,
+                        label TEXT NOT NULL,
+                        text TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        confidence REAL,
+                        classification TEXT,
+                        evidence_chunk_ids_json TEXT NOT NULL,
+                        citations_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS assertions_page_idx ON assertions(page_id);
+                    CREATE TABLE IF NOT EXISTS objects (
+                        object_id TEXT PRIMARY KEY,
+                        object_type TEXT NOT NULL,
+                        file_path TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        sensitivity TEXT,
+                        updated_at TEXT NOT NULL,
+                        content_hash TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS objects_type_idx ON objects(object_type);
+                    CREATE TABLE IF NOT EXISTS candidates (
+                        candidate_id TEXT PRIMARY KEY,
+                        kind TEXT NOT NULL,
+                        source_id TEXT NOT NULL,
+                        extraction_id TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        proposal_id TEXT,
+                        confidence REAL NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS candidates_source_idx ON candidates(source_id);
 "#;
 
 #[derive(Clone)]
@@ -139,9 +201,11 @@ impl RuntimeStore {
                     CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks(chunk_set_id, ordinal);
                     CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
                     {source_and_extraction_schema}
-                    PRAGMA user_version = 3;
+                    {promotion_schema}
+                    PRAGMA user_version = 4;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
+                    promotion_schema = PROMOTION_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 1 || found == 2 {
@@ -187,9 +251,21 @@ impl RuntimeStore {
                     CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks(chunk_set_id, ordinal);
                     CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
                     {source_and_extraction_schema}
-                    PRAGMA user_version = 3;
+                    {promotion_schema}
+                    PRAGMA user_version = 4;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
+                    promotion_schema = PROMOTION_SCHEMA_SQL,
+                ))
+                .map_err(other_error)?;
+        } else if found == 3 {
+            connection
+                .execute_batch(&format!(
+                    r#"
+                    {promotion_schema}
+                    PRAGMA user_version = 4;
+                    "#,
+                    promotion_schema = PROMOTION_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found != RUNTIME_SCHEMA_VERSION {
@@ -236,7 +312,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .execute_batch(
-                "DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
+                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM objects; DELETE FROM candidates; DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
             )
             .map_err(other_error)?;
         Ok(())

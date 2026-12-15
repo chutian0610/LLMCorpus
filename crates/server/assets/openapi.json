@@ -261,6 +261,94 @@
           "404": {"$ref": "#/components/responses/NotFound"}
         }
       }
+    },
+    "/api/v1/proposals": {
+      "get": {
+        "operationId": "listProposals",
+        "summary": "List Change Proposals by status and kind",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "status", "in": "query", "required": false, "schema": {"type": "string", "enum": ["drafted", "proposed", "approved", "applied", "rejected", "failed", "obsolete"]}},
+          {"name": "kind", "in": "query", "required": false, "schema": {"type": "string", "enum": ["candidate_assertion_promotion", "candidate_relationship_promotion", "candidate_area_promotion", "human_edit", "feedback_candidate", "lifecycle_change"]}}
+        ],
+        "responses": {
+          "200": {"description": "Derived Change Proposals"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      },
+      "post": {
+        "operationId": "createProposal",
+        "summary": "Draft one candidate assertion promotion proposal",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "201": {"description": "The drafted Change Proposal"},
+          "400": {"description": "The proposal kind is not supported"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"description": "The candidate cannot be proposed"}
+        }
+      }
+    },
+    "/api/v1/proposals/{proposal_id}": {
+      "get": {
+        "operationId": "getProposal",
+        "summary": "Read one Change Proposal with its validation and application outcome",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "proposal_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "One Change Proposal"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/proposals/{proposal_id}/approve": {
+      "post": {
+        "operationId": "approveProposal",
+        "summary": "Revalidate and atomically apply one Change Proposal",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "proposal_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "The application outcome"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"description": "Revalidation refused the proposal"}
+        }
+      }
+    },
+    "/api/v1/proposals/{proposal_id}/reject": {
+      "post": {
+        "operationId": "rejectProposal",
+        "summary": "Reject one Change Proposal and preserve its lineage",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "proposal_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "The rejection outcome"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"description": "The proposal cannot be rejected"}
+        }
+      }
+    },
+    "/api/v1/assertions": {
+      "get": {
+        "operationId": "listAssertions",
+        "summary": "List canonical Assertions",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "Derived canonical Assertions"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
     }
   },
   "components": {

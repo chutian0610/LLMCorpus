@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -9,9 +9,11 @@ use axum::{
 use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
-    Config, ExtractionService, OpenAiCompatibleModelClient, RawIngestionService, RuntimeStore,
+    CandidatePromotionRequest, Config, ExtractionService, OpenAiCompatibleModelClient,
+    ProposalError, ProposalKind, ProposalService, ProposalStatus, RawIngestionService,
+    RuntimeStore,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const AUTHORIZATION_PREFIX: &str = "Bearer ";
@@ -27,6 +29,34 @@ pub struct AppState {
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
     extraction: Arc<ExtractionService>,
+    proposals: Arc<ProposalService>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProposalFilter {
+    pub status: Option<String>,
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProposalRequest {
+    pub kind: String,
+    pub candidate_id: String,
+    pub target_page_id: Option<String>,
+    pub new_page_title: Option<String>,
+    pub reason: Option<String>,
+    pub actor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ApproveProposalRequest {
+    pub actor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RejectProposalRequest {
+    pub actor: Option<String>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,15 +86,28 @@ pub fn create_router(
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
 ) -> Router {
+    let repository = repository.into();
     let extraction = Arc::new(ExtractionService::new(
-        repository.into(),
+        repository.clone(),
         config.clone(),
         store.clone(),
         Arc::new(OpenAiCompatibleModelClient::new(
             config.model.endpoint.clone(),
         )),
     ));
-    create_router_with_extraction(config, token, store, ingestion, extraction)
+    let proposal_service = Arc::new(ProposalService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+    ));
+    create_router_with_extraction(
+        config,
+        token,
+        store,
+        ingestion,
+        extraction,
+        proposal_service,
+    )
 }
 
 pub fn create_router_with_extraction(
@@ -73,6 +116,7 @@ pub fn create_router_with_extraction(
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
     extraction: Arc<ExtractionService>,
+    proposal_service: Arc<ProposalService>,
 ) -> Router {
     let state = AppState {
         config,
@@ -80,6 +124,7 @@ pub fn create_router_with_extraction(
         store,
         ingestion,
         extraction,
+        proposals: proposal_service,
     };
     let api = Router::new()
         .route("/api/v1/status", get(status))
@@ -99,6 +144,17 @@ pub fn create_router_with_extraction(
             "/api/v1/extraction-records/{extraction_id}",
             get(extraction_record),
         )
+        .route("/api/v1/proposals", get(proposals).post(create_proposal))
+        .route("/api/v1/proposals/{proposal_id}", get(proposal))
+        .route(
+            "/api/v1/proposals/{proposal_id}/approve",
+            post(approve_proposal),
+        )
+        .route(
+            "/api/v1/proposals/{proposal_id}/reject",
+            post(reject_proposal),
+        )
+        .route("/api/v1/assertions", get(assertions))
         .route("/api/v1/openapi.json", get(openapi))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -351,6 +407,152 @@ async fn status(State(state): State<AppState>) -> Response {
     }
 }
 
+async fn proposals(
+    State(state): State<AppState>,
+    Query(filter): Query<ProposalFilter>,
+) -> Response {
+    let status = match filter.status.as_deref() {
+        Some(value) => match value.parse::<ProposalStatus>() {
+            Ok(status) => Some(status),
+            Err(()) => {
+                return error_response(
+                    "INVALID_PROPOSAL_FILTER",
+                    &format!("unknown proposal status: {value}"),
+                    StatusCode::BAD_REQUEST,
+                );
+            }
+        },
+        None => None,
+    };
+    let kind = match filter.kind.as_deref() {
+        Some(value) => match value.parse::<ProposalKind>() {
+            Ok(kind) => Some(kind),
+            Err(()) => {
+                return error_response(
+                    "INVALID_PROPOSAL_FILTER",
+                    &format!("unknown proposal kind: {value}"),
+                    StatusCode::BAD_REQUEST,
+                );
+            }
+        },
+        None => None,
+    };
+    match state.proposals.list(status, kind) {
+        Ok(proposals) => envelope(
+            json!({ "data": proposals, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "PROPOSALS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn proposal(State(state): State<AppState>, Path(proposal_id): Path<String>) -> Response {
+    match state.proposals.get(&proposal_id) {
+        Ok(Some(proposal)) => envelope(
+            json!({ "data": proposal, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "PROPOSAL_NOT_FOUND",
+            "the proposal does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "PROPOSAL_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn create_proposal(
+    State(state): State<AppState>,
+    Json(request): Json<CreateProposalRequest>,
+) -> Response {
+    if request.kind != ProposalKind::CandidateAssertionPromotion.as_str() {
+        return error_response(
+            "UNSUPPORTED_PROPOSAL_KIND",
+            &format!("proposal kind {} is not supported yet", request.kind),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    let result = state
+        .proposals
+        .create_candidate_promotion(CandidatePromotionRequest {
+            candidate_id: request.candidate_id.clone(),
+            target_page_id: request.target_page_id.clone(),
+            new_page_title: request.new_page_title.clone(),
+            reason: request.reason.clone(),
+            actor: request
+                .actor
+                .clone()
+                .unwrap_or_else(|| "local-user".to_string()),
+        });
+    match result {
+        Ok(proposal) => envelope(
+            json!({ "data": proposal, "error": Value::Null }),
+            StatusCode::CREATED,
+        ),
+        Err(error) => proposal_error(&error),
+    }
+}
+
+async fn approve_proposal(
+    State(state): State<AppState>,
+    Path(proposal_id): Path<String>,
+    request: Option<Json<ApproveProposalRequest>>,
+) -> Response {
+    let actor = request
+        .and_then(|Json(request)| request.actor)
+        .unwrap_or_else(|| "local-user".to_string());
+    match state.proposals.approve(&proposal_id, &actor).await {
+        Ok(outcome) => envelope(
+            json!({ "data": outcome, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => proposal_error(&error),
+    }
+}
+
+async fn reject_proposal(
+    State(state): State<AppState>,
+    Path(proposal_id): Path<String>,
+    request: Option<Json<RejectProposalRequest>>,
+) -> Response {
+    let actor = request
+        .as_ref()
+        .and_then(|Json(request)| request.actor.clone())
+        .unwrap_or_else(|| "local-user".to_string());
+    let reason = request
+        .and_then(|Json(request)| request.reason)
+        .unwrap_or_else(|| "rejected by the reviewer".to_string());
+    match state.proposals.reject(&proposal_id, &actor, &reason).await {
+        Ok(outcome) => envelope(
+            json!({ "data": outcome, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => proposal_error(&error),
+    }
+}
+
+async fn assertions(State(state): State<AppState>) -> Response {
+    match state.store.list_assertions() {
+        Ok(assertions) => envelope(
+            json!({ "data": assertions, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "ASSERTIONS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
 pub fn system_status(
     config: &Config,
     store: &RuntimeStore,
@@ -436,6 +638,41 @@ fn error_response(code: &str, message: &str, status: StatusCode) -> Response {
         "error": {"code": code, "message": message, "details": []}
     });
     envelope(payload, status)
+}
+
+fn proposal_error(error: &ProposalError) -> Response {
+    match error {
+        ProposalError::NotFound { .. } => error_response(
+            "PROPOSAL_NOT_FOUND",
+            &error.to_string(),
+            StatusCode::NOT_FOUND,
+        ),
+        ProposalError::CandidateNotFound { .. } => error_response(
+            "CANDIDATE_NOT_FOUND",
+            &error.to_string(),
+            StatusCode::NOT_FOUND,
+        ),
+        ProposalError::Invalid { .. } => {
+            let payload = json!({
+                "data": Value::Null,
+                "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": error.to_string(),
+                    "details": error
+                        .details()
+                        .iter()
+                        .map(|reason| json!({"reason": reason}))
+                        .collect::<Vec<_>>()
+                }
+            });
+            envelope(payload, StatusCode::UNPROCESSABLE_ENTITY)
+        }
+        ProposalError::Config(error) => error_response(
+            "PROPOSAL_FAILED",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
 }
 
 fn envelope(payload: Value, status: StatusCode) -> Response {

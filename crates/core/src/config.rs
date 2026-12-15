@@ -1,6 +1,6 @@
 use std::{net::SocketAddr, path::Path, path::PathBuf};
 
-use serde::{Deserialize, de::Deserializer};
+use serde::{Deserialize, Serialize, de::Deserializer};
 use url::Url;
 
 use crate::repo::ConfigError;
@@ -51,12 +51,23 @@ pub struct TasksConfig {
     pub backoff_max_seconds: u64,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
+    #[default]
     LocalOnly,
     Private,
     Public,
+}
+
+impl Sensitivity {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Sensitivity::LocalOnly => "local-only",
+            Sensitivity::Private => "private",
+            Sensitivity::Public => "public",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

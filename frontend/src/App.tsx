@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import "./styles.css";
@@ -100,6 +100,60 @@ type ExtractionRecord = {
   state: string;
 };
 
+type ProposalTarget = {
+  page_id: string;
+  page_title: string;
+  new_page: boolean;
+  assertion_id: string;
+};
+
+type ProposalApplication = {
+  result: string;
+  actor: string;
+  at: string;
+  base_commit: string | null;
+  commit_subject: string | null;
+  error: string | null;
+};
+
+type Proposal = {
+  proposal_id: string;
+  title: string;
+  kind: string;
+  status: string;
+  created_from: string;
+  candidate_id: string | null;
+  source_id: string | null;
+  extraction_id: string | null;
+  target: ProposalTarget;
+  affected_ids: string[];
+  evidence_chunk_ids: string[];
+  sensitivity: string;
+  author: string;
+  risk: string;
+  validation_hash: string | null;
+  validation_result: string | null;
+  validation_errors: string[];
+  approver: string | null;
+  applied_commit_subject: string | null;
+  application: ProposalApplication | null;
+  application_commit: string | null;
+  reason: string;
+  evidence: string;
+  before: string;
+  after: string;
+  created_at: string;
+};
+
+type Assertion = {
+  assertion_id: string;
+  page_id: string;
+  candidate_id: string | null;
+  text: string;
+  status: string;
+  evidence_chunk_ids: string[];
+};
+
 type ApiEnvelope<T> = {
   data: T | null;
   error: { code: string; message: string } | null;
@@ -108,9 +162,16 @@ type ApiEnvelope<T> = {
 async function fetchEnvelope<T>(
   path: string,
   token: string,
+  method = "GET",
+  body?: unknown,
 ): Promise<ApiEnvelope<T>> {
   const response = await fetch(path, {
-    headers: { Authorization: `Bearer ${token}` },
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   const payload: ApiEnvelope<T> = await response.json();
   if (!response.ok || payload.error) {
@@ -122,6 +183,9 @@ async function fetchEnvelope<T>(
 export default function App() {
   const [token, setToken] = useState("");
   const [submittedToken, setSubmittedToken] = useState("");
+  const [proposalStatus, setProposalStatus] = useState("");
+  const [proposalKind, setProposalKind] = useState("");
+  const queryClient = useQueryClient();
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
     queryFn: async (): Promise<ApiEnvelope<Status>> => {
@@ -189,6 +253,80 @@ export default function App() {
     },
     queryKey: ["extraction-records", submittedToken],
     retry: false,
+  });
+  const proposalsQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<Proposal[]> => {
+      const parameters = new URLSearchParams();
+      if (proposalStatus) parameters.set("status", proposalStatus);
+      if (proposalKind) parameters.set("kind", proposalKind);
+      const suffix = parameters.toString();
+      const payload = await fetchEnvelope<Proposal[]>(
+        suffix ? `/api/v1/proposals?${suffix}` : "/api/v1/proposals",
+        submittedToken,
+      );
+      return payload.data ?? [];
+    },
+    queryKey: ["proposals", submittedToken, proposalStatus, proposalKind],
+    retry: false,
+  });
+  const assertionsQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<Assertion[]> => {
+      const payload = await fetchEnvelope<Assertion[]>(
+        "/api/v1/assertions",
+        submittedToken,
+      );
+      return payload.data ?? [];
+    },
+    queryKey: ["assertions", submittedToken],
+    retry: false,
+  });
+
+  const refreshKnowledge = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["proposals"] });
+    await queryClient.invalidateQueries({ queryKey: ["assertions"] });
+    await queryClient.invalidateQueries({ queryKey: ["sources"] });
+  };
+  const createProposalMutation = useMutation({
+    mutationFn: async (candidateId: string) => {
+      const payload = await fetchEnvelope<Proposal>(
+        "/api/v1/proposals",
+        submittedToken,
+        "POST",
+        {
+          kind: "candidate_assertion_promotion",
+          candidate_id: candidateId,
+          reason: "Promote this candidate assertion into canonical knowledge.",
+        },
+      );
+      return payload.data;
+    },
+    onSuccess: refreshKnowledge,
+  });
+  const approveProposalMutation = useMutation({
+    mutationFn: async (proposalId: string) => {
+      const payload = await fetchEnvelope<{ result: string }>(
+        `/api/v1/proposals/${proposalId}/approve`,
+        submittedToken,
+        "POST",
+        { actor: "local-user" },
+      );
+      return payload.data;
+    },
+    onSuccess: refreshKnowledge,
+  });
+  const rejectProposalMutation = useMutation({
+    mutationFn: async (proposalId: string) => {
+      const payload = await fetchEnvelope<{ result: string }>(
+        `/api/v1/proposals/${proposalId}/reject`,
+        submittedToken,
+        "POST",
+        { actor: "local-user", reason: "rejected from the review surface" },
+      );
+      return payload.data;
+    },
+    onSuccess: refreshKnowledge,
   });
 
   function connect(event: FormEvent<HTMLFormElement>) {
@@ -262,6 +400,16 @@ export default function App() {
                 <span>{`Lifecycle ${candidate.lifecycle_status}`}</span>
                 <p>{candidate.text}</p>
                 <span>{`Evidence ${candidate.citations.map((citation) => citation.chunk_id).join(", ")}`}</span>
+                {candidate.lifecycle_status === "new" ? (
+                  <button
+                    onClick={() =>
+                      createProposalMutation.mutate(candidate.candidate_id)
+                    }
+                    type="button"
+                  >
+                    Propose promotion
+                  </button>
+                ) : null}
               </article>
             ))}
             <h4>Candidate Relationships</h4>
@@ -335,6 +483,124 @@ export default function App() {
             <span>{`Raw ${record.raw_id}`}</span>
             <span>{`Chunk Set ${record.chunk_set_id}`}</span>
             <span>{`Evidence chunks ${record.input_chunks.length}`}</span>
+          </article>
+        ))}
+      </section>
+      <section>
+        <h2>Proposals</h2>
+        <label htmlFor="proposal-status">Proposal status</label>
+        <select
+          id="proposal-status"
+          onChange={(event) => setProposalStatus(event.target.value)}
+          value={proposalStatus}
+        >
+          <option value="">All statuses</option>
+          <option value="drafted">Drafted</option>
+          <option value="proposed">Proposed</option>
+          <option value="approved">Approved</option>
+          <option value="applied">Applied</option>
+          <option value="rejected">Rejected</option>
+          <option value="failed">Failed</option>
+          <option value="obsolete">Obsolete</option>
+        </select>
+        <label htmlFor="proposal-kind">Proposal kind</label>
+        <select
+          id="proposal-kind"
+          onChange={(event) => setProposalKind(event.target.value)}
+          value={proposalKind}
+        >
+          <option value="">All kinds</option>
+          <option value="candidate_assertion_promotion">
+            Candidate assertion promotion
+          </option>
+          <option value="candidate_relationship_promotion">
+            Candidate relationship promotion
+          </option>
+          <option value="candidate_area_promotion">Candidate area promotion</option>
+          <option value="human_edit">Human edit</option>
+          <option value="feedback_candidate">Feedback candidate</option>
+          <option value="lifecycle_change">Lifecycle change</option>
+        </select>
+        {proposalsQuery.isError ? (
+          <pre role="alert">{String(proposalsQuery.error)}</pre>
+        ) : null}
+        {proposalsQuery.data?.map((proposal) => (
+          <article key={proposal.proposal_id}>
+            <h3>{proposal.title}</h3>
+            <span>{proposal.proposal_id}</span>
+            <span>{`Kind ${proposal.kind}`}</span>
+            <span>{`Status ${proposal.status}`}</span>
+            <span>{`Created from ${proposal.created_from}`}</span>
+            <span>{`Candidate ${proposal.candidate_id ?? "none"}`}</span>
+            <span>{`Source ${proposal.source_id ?? "none"}`}</span>
+            <span>{`Extraction ${proposal.extraction_id ?? "none"}`}</span>
+            <span>{`Target page ${proposal.target.page_id}`}</span>
+            <span>{`Target title ${proposal.target.page_title}`}</span>
+            <span>{`New page ${proposal.target.new_page ? "yes" : "no"}`}</span>
+            <span>{`Assertion ${proposal.target.assertion_id}`}</span>
+            <span>{`Affected ${proposal.affected_ids.join(", ")}`}</span>
+            <span>{`Evidence ${proposal.evidence_chunk_ids.join(", ")}`}</span>
+            <span>{`Sensitivity ${proposal.sensitivity}`}</span>
+            <span>{`Author ${proposal.author}`}</span>
+            <span>{`Risk ${proposal.risk}`}</span>
+            <span>{`Validation ${proposal.validation_result ?? "unknown"}`}</span>
+            <span>{`Validation hash ${proposal.validation_hash ?? "none"}`}</span>
+            {proposal.validation_errors.map((error) => (
+              <span key={error}>{`Validation error ${error}`}</span>
+            ))}
+            <h4>Reason</h4>
+            <p>{proposal.reason}</p>
+            <h4>Evidence</h4>
+            <pre>{proposal.evidence}</pre>
+            <h4>Before</h4>
+            <pre>{proposal.before}</pre>
+            <h4>After</h4>
+            <pre>{proposal.after}</pre>
+            <h4>Application</h4>
+            <span>{`Result ${proposal.application?.result ?? "pending"}`}</span>
+            <span>{`Actor ${proposal.application?.actor ?? "none"}`}</span>
+            <span>{`Approver ${proposal.approver ?? "none"}`}</span>
+            <span>{`Applied at ${proposal.application?.at ?? "none"}`}</span>
+            <span>{`Commit ${proposal.application_commit ?? "none"}`}</span>
+            <span>
+              {`Commit subject ${proposal.application?.commit_subject ?? "none"}`}
+            </span>
+            {proposal.application?.error ? (
+              <span>{`Error ${proposal.application.error}`}</span>
+            ) : null}
+            {proposal.status === "proposed" || proposal.status === "failed" ? (
+              <>
+                <button
+                  onClick={() =>
+                    approveProposalMutation.mutate(proposal.proposal_id)
+                  }
+                  type="button"
+                >
+                  Approve proposal
+                </button>
+                <button
+                  onClick={() =>
+                    rejectProposalMutation.mutate(proposal.proposal_id)
+                  }
+                  type="button"
+                >
+                  Reject proposal
+                </button>
+              </>
+            ) : null}
+          </article>
+        ))}
+      </section>
+      <section>
+        <h2>Canonical assertions</h2>
+        {assertionsQuery.data?.map((assertion) => (
+          <article key={assertion.assertion_id}>
+            <span>{assertion.assertion_id}</span>
+            <span>{`Page ${assertion.page_id}`}</span>
+            <span>{`Candidate ${assertion.candidate_id ?? "none"}`}</span>
+            <span>{`Status ${assertion.status}`}</span>
+            <span>{`Evidence ${assertion.evidence_chunk_ids.join(", ")}`}</span>
+            <p>{assertion.text}</p>
           </article>
         ))}
       </section>
