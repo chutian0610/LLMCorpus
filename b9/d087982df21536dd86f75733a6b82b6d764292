@@ -1,0 +1,298 @@
+crates/server/tests/system_shell.rs
+  s_15c18b6cc57cc0::t_98ac5b41383c07 105
+  s_15c18b6cc57cc0::t_7ade16bd5aecd2 123
+  s_15c18b6cc57cc0::t_dc6b6503e4f600 9,24,33-37,79-83,106-107,120-122,124-139,147-151
+  s_15c18b6cc57cc0::t_e26eb722acdb04 171-191
+  s_15c18b6cc57cc0::t_86921439bdd944 161-170
+  s_15c18b6cc57cc0::t_a94c579a3a218e 41-46,90-93,194-198
+  s_15c18b6cc57cc0::t_4efc556d13504e 1-8,10-23,25-32,38-40,47-78,84-89,94-104,108-119,140-146,152-160,192-193,199-202
+docs/adr/0021-extraction-records-and-candidate-assertion-lifecycle.md
+  s_15c18b6cc57cc0::t_1d2291fad2ccee 1-5
+docs/adr/0019-rust-monorepo-local-runtime-and-config-boundary.md
+  s_15c18b6cc57cc0::t_144728b2332f7c 1-4,6-7
+  s_15c18b6cc57cc0::t_f9af00d5c9e624 5
+crates/server/Cargo.toml
+  s_15c18b6cc57cc0::t_d768fc4a11d9b3 15
+  s_15c18b6cc57cc0::t_e9c3aa9c4a116d 7,17
+  s_15c18b6cc57cc0::t_4efc556d13504e 1-6,8-14,16,18-30
+crates/core/tests/system_shell.rs
+  s_15c18b6cc57cc0::t_4efc556d13504e 1-17,23-37,39-40,42-44,49-62
+  s_15c18b6cc57cc0::t_a94c579a3a218e 18-22,72-75
+  s_15c18b6cc57cc0::t_86921439bdd944 63-71,76-80,83-94,104
+  s_15c18b6cc57cc0::t_e8e767184a09fa 81
+  s_15c18b6cc57cc0::t_f9c091d5b0dd59 38,41,45-48
+  s_15c18b6cc57cc0::t_c5a3adf9da048a 95-98
+  s_15c18b6cc57cc0::t_a529ed56fe55cb 99-103
+  s_15c18b6cc57cc0::t_d70057796494b2 82
+docs/adr/0008-typed-ulids-for-knowledge-objects.md
+  s_15c18b6cc57cc0::t_419ce33248c750 1-3
+crates/server/src/lib.rs
+  s_15c18b6cc57cc0::t_ebb6b6ac5d2a29 67,80-82
+  s_15c18b6cc57cc0::t_a8b4f69e405cca 9,25-44,83-106,108-109
+  s_15c18b6cc57cc0::t_7ade16bd5aecd2 68-71,143-145
+  s_15c18b6cc57cc0::t_85c50c9dce7a7f 1-8,10-24,45-66,72-79,107,110-142,146-201
+docs/adr/0002-git-metadata-with-webdav-immutable-blobs.md
+  s_15c18b6cc57cc0::t_e22b3bb7ce95d4 2,4
+  s_15c18b6cc57cc0::t_17b6632803beae 5
+  s_15c18b6cc57cc0::t_f9af00d5c9e624 1,3
+docs/adr/0004-raw-manifests-with-local-ingestion-state-machine.md
+  s_15c18b6cc57cc0::t_17b6632803beae 1-4
+  s_15c18b6cc57cc0::t_258b532d6ca78e 5
+docs/adr/0007-unified-change-proposals-and-human-edits.md
+  s_15c18b6cc57cc0::t_6f7a1da275947d 1-7
+docs/adr/0011-no-automatic-semantic-git-merges.md
+  s_15c18b6cc57cc0::t_419ce33248c750 1-3
+frontend/dist/assets/index-BD5QmG7Q.css
+  s_15c18b6cc57cc0::t_203d5ffef0c92b 1
+docs/adr/0026-candidate-promotion-human-edits-and-default-sync.md
+  s_15c18b6cc57cc0::t_ad49a2144adc5a 1-2,4-9
+  s_15c18b6cc57cc0::t_f9af00d5c9e624 3
+frontend/index.html
+  s_15c18b6cc57cc0::t_f9c091d5b0dd59 1-12
+frontend/src/styles.css
+  s_15c18b6cc57cc0::t_ef3e09382cc3d2 51-54
+  s_15c18b6cc57cc0::t_ff26ae71049102 1-50
+frontend/dist/assets/index-Cz8mdvQ5.js
+  s_15c18b6cc57cc0::t_203d5ffef0c92b 1-9
+docs/adr/0006-two-layer-raw-with-one-source-per-original.md
+  s_15c18b6cc57cc0::t_6f7a1da275947d 1-4
+  s_15c18b6cc57cc0::t_258b532d6ca78e 5
+docs/adr/0016-immutable-conversions-chunk-sets-and-citation-validation.md
+  s_15c18b6cc57cc0::t_46ca256965fa23 1-5
+frontend/vite.config.ts
+  s_15c18b6cc57cc0::t_f9c091d5b0dd59 1-11
+docs/adr/0015-assertion-lifecycle-disputes-and-controlled-relationships.md
+  s_15c18b6cc57cc0::t_fb8ac5122abc4a 1-5
+docs/adr/0005-obsidian-native-assertion-blocks.md
+  s_15c18b6cc57cc0::t_17b6632803beae 1-3
+frontend/dist/index.html
+  s_15c18b6cc57cc0::t_203d5ffef0c92b 7-8,11
+  s_15c18b6cc57cc0::t_ffbce16d96f995 1-6,9-10,12-13
+frontend/package.json
+  s_15c18b6cc57cc0::t_f9c091d5b0dd59 1-19,21-29
+  s_15c18b6cc57cc0::t_2426db604220c8 20
+docs/adr/0018-api-first-clients-with-embedded-pwa.md
+  s_15c18b6cc57cc0::t_6b048637b864b5 1-4
+  s_15c18b6cc57cc0::t_144728b2332f7c 5
+GLOSSARY.md
+  s_15c18b6cc57cc0::t_258b532d6ca78e 132-143,148-154
+  s_15c18b6cc57cc0::t_76775766bd249d 105-112
+  s_15c18b6cc57cc0::t_6f7a1da275947d 15-18,28
+  s_15c18b6cc57cc0::t_264c2943db957a 8-9,11-14,199,202-203,206-207
+  s_15c18b6cc57cc0::t_fb8ac5122abc4a 144-147,173-180
+  s_15c18b6cc57cc0::t_e22b3bb7ce95d4 155,169-172,181,194-198,200-201,204-205,208
+  s_15c18b6cc57cc0::t_419ce33248c750 31-34,83-89
+  s_15c18b6cc57cc0::t_10b85bc5b6b0af 182-193
+  s_15c18b6cc57cc0::t_7bfac729914c68 101-103
+  s_15c18b6cc57cc0::t_e3383fd252b83e 47-70
+  s_15c18b6cc57cc0::t_17b6632803beae 19-26
+  s_15c18b6cc57cc0::t_cf328b518ec8ad 1-7,10,27,29-30,91-100,116-123,156-160,209-214
+  s_15c18b6cc57cc0::t_1d2291fad2ccee 104,113-115
+  s_15c18b6cc57cc0::t_46ca256965fa23 35-42
+  s_15c18b6cc57cc0::t_3a462a64cda735 43-46,71-82
+  s_15c18b6cc57cc0::t_2ab26a66ecfc1e 90
+  s_15c18b6cc57cc0::t_ad49a2144adc5a 124-131,161-168
+crates/server/src/main.rs
+  s_15c18b6cc57cc0::t_7092b1c1cd0cda 1-22,27-71,76,81-96,100-115,131-154,163-176,184-186,188-232,252-262
+  s_15c18b6cc57cc0::t_955e6b22be7099 23-26,72-75,77-78,80
+  s_15c18b6cc57cc0::t_b249d5b222d6ae 97-99
+  s_15c18b6cc57cc0::t_b8a5e1c420c7de 121-130,181-183,187
+  s_15c18b6cc57cc0::t_5cdaa053e8f7f4 116-120
+  s_15c18b6cc57cc0::t_d768fc4a11d9b3 177-178
+  s_15c18b6cc57cc0::t_e26eb722acdb04 79
+  s_15c18b6cc57cc0::t_7ade16bd5aecd2 155-162
+  s_15c18b6cc57cc0::t_203d5ffef0c92b 179-180
+  s_15c18b6cc57cc0::t_45d1d182b6399f 233-251
+crates/core/src/ids.rs
+  s_15c18b6cc57cc0::t_d3b14c113f51aa 1-4,6-23,28-34,39-43,47-69
+  s_15c18b6cc57cc0::t_8615b5ba090bd5 5
+  s_15c18b6cc57cc0::t_a94c579a3a218e 24-27,35-38,44-46
+docs/adr/0013-grow-areas-with-storage-independent-identities.md
+  s_15c18b6cc57cc0::t_258b532d6ca78e 1-5
+docs/adr/0020-local-model-ingestion-contract.md
+  s_15c18b6cc57cc0::t_7bfac729914c68 1-7
+frontend/src/App.tsx
+  s_15c18b6cc57cc0::t_207bd9b53d7cff 1-75
+frontend/tsconfig.json
+  s_15c18b6cc57cc0::t_f9c091d5b0dd59 1-16
+frontend/src/setup.ts
+  s_15c18b6cc57cc0::t_f9c091d5b0dd59 1
+docs/adr/0001-markdown-authoritative-with-derived-local-index.md
+  s_15c18b6cc57cc0::t_d27b4b0a347f5b 1-3
+crates/core/src/config.rs
+  s_15c18b6cc57cc0::t_7ade16bd5aecd2 274-275
+  s_15c18b6cc57cc0::t_17b533514fdbbc 1-2,4-28,30-84,87-101,103-105,140-167,182-262,267-273,276-358,361-395
+  s_15c18b6cc57cc0::t_af885fd8133ad8 85-86,263-266,359-360
+  s_15c18b6cc57cc0::t_62ac7867dd5355 3,29,102,106-126,130-137,139
+  s_15c18b6cc57cc0::t_5cdaa053e8f7f4 127-129
+  s_15c18b6cc57cc0::t_e8e767184a09fa 168-181
+  s_15c18b6cc57cc0::t_16cf46bfc5d5f8 138
+spec/spec-design-llmcorpus-mvp.md
+  s_15c18b6cc57cc0::t_ab47619ade8f48 136,953
+  s_15c18b6cc57cc0::t_5ff48d798ce378 1-135,137-952,954-1160
+docs/adr/0010-context-isolation-before-model-dispatch.md
+  s_15c18b6cc57cc0::t_419ce33248c750 1-3
+docs/adr/0029-governed-query-agent-with-capability-scoped-tools.md
+  s_15c18b6cc57cc0::t_15718bba900e2b 1,3,5-6,9
+  s_15c18b6cc57cc0::t_e3383fd252b83e 2,4,7-8,10-11
+crates/server/assets/openapi.json
+  s_15c18b6cc57cc0::t_85c50c9dce7a7f 1-18,25-36,42-44,46-47,90-94
+  s_15c18b6cc57cc0::t_12f6d280d6ae56 37-41
+  s_15c18b6cc57cc0::t_4c73ef176873f6 19-24,45,48-89
+.gitignore
+  s_15c18b6cc57cc0::t_f9c091d5b0dd59 1-3
+crates/core/src/lib.rs
+  s_15c18b6cc57cc0::t_af885fd8133ad8 7-9
+  s_15c18b6cc57cc0::t_d3b14c113f51aa 1-5,11,13
+  s_15c18b6cc57cc0::t_c7b65b54f898c2 6,10,12
+docs/adr/0014-stable-page-layouts-for-areas-sources-and-wikis.md
+  s_15c18b6cc57cc0::t_fb8ac5122abc4a 1-4
+  s_15c18b6cc57cc0::t_76775766bd249d 5
+crates/core/src/runtime.rs
+  s_15c18b6cc57cc0::t_0df13f07eaa3c0 1-24,26-103,105-118,120-125
+  s_15c18b6cc57cc0::t_a94c579a3a218e 25
+  s_15c18b6cc57cc0::t_e9c3aa9c4a116d 104,119
+docs/adr/0012-idempotent-retries-with-dead-letter-queue.md
+  s_15c18b6cc57cc0::t_419ce33248c750 1-3
+crates/core/src/repo.rs
+  s_15c18b6cc57cc0::t_7ade16bd5aecd2 36-38,61,70-71
+  s_15c18b6cc57cc0::t_d3b14c113f51aa 1-4,6-8,19-35,39-48,50-55,57,69,72-75,77,99-103
+  s_15c18b6cc57cc0::t_c7b65b54f898c2 59-60,62-68,83-90,94-98
+  s_15c18b6cc57cc0::t_a94c579a3a218e 5,9-18,49
+  s_15c18b6cc57cc0::t_76bac23598dc73 56,58,76,78-82
+  s_15c18b6cc57cc0::t_8eee51580b28dd 91-93
+docs/adr/0022-automated-ingestion-commits-and-proposal-application.md
+  s_15c18b6cc57cc0::t_1d2291fad2ccee 1-5
+docs/adr/0024-operation-initialization-release-and-test-baseline.md
+  s_15c18b6cc57cc0::t_59dd93ccfb1c0c 1-7
+frontend/src/main.tsx
+  s_15c18b6cc57cc0::t_ff26ae71049102 1-15
+docs/adr/0009-git-authoritative-chunk-manifests-and-source-pages.md
+  s_15c18b6cc57cc0::t_419ce33248c750 1-5
+Cargo.toml
+  s_15c18b6cc57cc0::t_4efc556d13504e 1-3
+docs/adr/0003-raw-first-asynchronous-ingestion.md
+  s_15c18b6cc57cc0::t_264c2943db957a 1-3
+docs/adr/0025-relationship-records-dispute-resolution-and-retirement.md
+  s_15c18b6cc57cc0::t_10b85bc5b6b0af 1-7
+docs/adr/0027-object-lifecycles-and-candidate-relationships.md
+  s_15c18b6cc57cc0::t_76775766bd249d 1-7
+docs/adr/0017-deterministic-retrieval-deduplication-and-consolidation.md
+  s_15c18b6cc57cc0::t_46ca256965fa23 1-2,4-5
+  s_15c18b6cc57cc0::t_59dd93ccfb1c0c 3
+crates/core/Cargo.toml
+  s_15c18b6cc57cc0::t_5fe8fa23db5850 16-17
+  s_15c18b6cc57cc0::t_4efc556d13504e 1-13,15
+  s_15c18b6cc57cc0::t_c7b65b54f898c2 14
+docs/adr/0023-search-contract-and-citation-aware-read-views.md
+  s_15c18b6cc57cc0::t_59dd93ccfb1c0c 1-5
+docs/adr/0028-read-only-qa-with-governed-feedback-extraction.md
+  s_15c18b6cc57cc0::t_3a462a64cda735 1-7
+frontend/src/status.test.tsx
+  s_15c18b6cc57cc0::t_f9c091d5b0dd59 2-20,26-39
+  s_15c18b6cc57cc0::t_207bd9b53d7cff 1,21-25
+Cargo.lock
+  s_15c18b6cc57cc0::t_557b1d1fc0fa0e 1-1736
+frontend/package-lock.json
+  s_15c18b6cc57cc0::t_cf68dbba31cdb5 1-3119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b9d087982df21536dd86f75733a6b82b6d764292",
+  "prompts": {},
+  "sessions": {
+    "s_15c18b6cc57cc0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273fd-e3df-7370-b85e-764aa2a2871e",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "chumin.ct <chumin.ct@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0df13f07eaa3c0": 66,
+    "t_10b85bc5b6b0af": 37,
+    "t_11278e14bb3280": 66,
+    "t_12f6d280d6ae56": 66,
+    "t_1364acff953363": 66,
+    "t_144728b2332f7c": 32,
+    "t_15718bba900e2b": 54,
+    "t_16cf46bfc5d5f8": 66,
+    "t_17b533514fdbbc": 66,
+    "t_17b6632803beae": 18,
+    "t_1d2291fad2ccee": 35,
+    "t_203d5ffef0c92b": 66,
+    "t_207bd9b53d7cff": 66,
+    "t_2426db604220c8": 66,
+    "t_258b532d6ca78e": 24,
+    "t_264c2943db957a": 15,
+    "t_2ab26a66ecfc1e": 24,
+    "t_30bed0523aa030": 66,
+    "t_3a462a64cda735": 45,
+    "t_419ce33248c750": 20,
+    "t_45d1d182b6399f": 66,
+    "t_46ca256965fa23": 26,
+    "t_48e5f22f4225ac": 66,
+    "t_4c73ef176873f6": 66,
+    "t_4efc556d13504e": 66,
+    "t_59dd93ccfb1c0c": 35,
+    "t_5cdaa053e8f7f4": 66,
+    "t_5fe8fa23db5850": 66,
+    "t_5ff48d798ce378": 56,
+    "t_609abc43c2e683": 66,
+    "t_62ac7867dd5355": 66,
+    "t_699a9f53d7d1c3": 66,
+    "t_6b048637b864b5": 31,
+    "t_6f7a1da275947d": 19,
+    "t_7092b1c1cd0cda": 66,
+    "t_76775766bd249d": 41,
+    "t_76bac23598dc73": 66,
+    "t_7ade16bd5aecd2": 66,
+    "t_7bfac729914c68": 33,
+    "t_817cdf32ced6d5": 66,
+    "t_85c50c9dce7a7f": 66,
+    "t_8615b5ba090bd5": 66,
+    "t_86921439bdd944": 66,
+    "t_8eee51580b28dd": 66,
+    "t_955e6b22be7099": 66,
+    "t_98ac5b41383c07": 66,
+    "t_9c09c05e87e30d": 66,
+    "t_a529ed56fe55cb": 66,
+    "t_a8b4f69e405cca": 66,
+    "t_a94c579a3a218e": 66,
+    "t_ab47619ade8f48": 56,
+    "t_ad49a2144adc5a": 38,
+    "t_af885fd8133ad8": 66,
+    "t_b249d5b222d6ae": 66,
+    "t_b8a5e1c420c7de": 66,
+    "t_c5a3adf9da048a": 66,
+    "t_c7b65b54f898c2": 66,
+    "t_cf328b518ec8ad": 9,
+    "t_d27b4b0a347f5b": 13,
+    "t_d28761ac735b40": 66,
+    "t_d3b14c113f51aa": 66,
+    "t_d70057796494b2": 66,
+    "t_d768fc4a11d9b3": 66,
+    "t_d8fd81a4890ca1": 66,
+    "t_da9aead8bd1093": 66,
+    "t_dc6b6503e4f600": 66,
+    "t_dd528bb858553d": 66,
+    "t_ddf0bfd05fb457": 67,
+    "t_e22b3bb7ce95d4": 14,
+    "t_e26eb722acdb04": 66,
+    "t_e3383fd252b83e": 50,
+    "t_e81477848a3003": 66,
+    "t_e8e767184a09fa": 66,
+    "t_e9c3aa9c4a116d": 66,
+    "t_ebb6b6ac5d2a29": 66,
+    "t_ef3e09382cc3d2": 66,
+    "t_f4348b0a69ffc7": 66,
+    "t_f9af00d5c9e624": 38,
+    "t_f9c091d5b0dd59": 66,
+    "t_fb8ac5122abc4a": 25,
+    "t_ff26ae71049102": 66,
+    "t_ffbce16d96f995": 66
+  }
+}
