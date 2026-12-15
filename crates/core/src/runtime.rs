@@ -5,8 +5,8 @@ use std::{
 };
 
 use fs2::FileExt;
-use rusqlite::Connection;
-use serde::Serialize;
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use crate::repo::{ConfigError, other_error};
 
@@ -49,10 +49,45 @@ impl RuntimeStore {
                     INSERT INTO schema_metadata
                         (id, application_schema_version, migration_name)
                     VALUES (1, 1, 'create-initial-runtime-index');
+                    CREATE TABLE IF NOT EXISTS raws (
+                        raw_id TEXT PRIMARY KEY,
+                        original_filename TEXT NOT NULL,
+                        origin_json TEXT NOT NULL,
+                        content_sha256 TEXT NOT NULL UNIQUE,
+                        size_bytes INTEGER NOT NULL,
+                        captured_at TEXT NOT NULL,
+                        lifecycle TEXT NOT NULL,
+                        upload_state TEXT NOT NULL,
+                        storage_key TEXT NOT NULL,
+                        manifest_committed INTEGER NOT NULL DEFAULT 0
+                    );
+                    CREATE TABLE IF NOT EXISTS ingestion_tasks (
+                        task_key TEXT PRIMARY KEY,
+                        related_raw_id TEXT NOT NULL,
+                        state TEXT NOT NULL,
+                        attempt_count INTEGER NOT NULL DEFAULT 0,
+                        last_error TEXT,
+                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
                     PRAGMA user_version = 1;
                     "#,
                 )
                 .map_err(other_error)?;
+        } else if found == crate::config::APPLICATION_SCHEMA_VERSION {
+            let has_origin_json: bool = connection
+                .prepare("PRAGMA table_info(raws)")
+                .map_err(other_error)?
+                .query_map([], |row| row.get::<_, String>(1))
+                .map_err(other_error)?
+                .filter_map(Result::ok)
+                .any(|name| name == "origin_json");
+            if !has_origin_json {
+                connection.execute(
+                    "ALTER TABLE raws ADD COLUMN origin_json TEXT NOT NULL DEFAULT '{\"type\":\"obsidian_clip\",\"local_relative_path\":null}'",
+                    [],
+                )
+                .map_err(other_error)?;
+            }
         } else if found != crate::config::APPLICATION_SCHEMA_VERSION {
             return Err(ConfigError::Other(anyhow::anyhow!(
                 "runtime schema version {found} is incompatible; migrate or rebuild the runtime index"
@@ -90,6 +125,203 @@ impl RuntimeStore {
             index_ready,
         })
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RawRecord {
+    pub raw_id: String,
+    pub original_filename: String,
+    pub origin: RawOrigin,
+    pub content_sha256: String,
+    pub size_bytes: u64,
+    pub captured_at: String,
+    pub lifecycle: String,
+    pub upload_state: String,
+    pub storage_key: String,
+    pub deduplication_state: String,
+    pub manifest_committed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RawOrigin {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub local_relative_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TaskRecord {
+    pub task_key: String,
+    pub related_raw_id: String,
+    pub state: String,
+    pub attempt_count: u32,
+    pub last_error: Option<String>,
+    pub updated_at: String,
+}
+
+impl RuntimeStore {
+    pub fn find_raw_by_hash(&self, content_sha256: &str) -> Result<Option<RawRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .query_row(
+                "SELECT raw_id, original_filename, origin_json, content_sha256, size_bytes, captured_at, lifecycle, upload_state, storage_key, manifest_committed FROM raws WHERE content_sha256 = ?1",
+                [content_sha256],
+                map_raw,
+            )
+            .optional()
+            .map_err(other_error)
+    }
+
+    pub fn list_raws(&self) -> Result<Vec<RawRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let mut statement = connection.prepare("SELECT raw_id, original_filename, origin_json, content_sha256, size_bytes, captured_at, lifecycle, upload_state, storage_key, manifest_committed FROM raws ORDER BY captured_at, raw_id").map_err(other_error)?;
+        let rows = statement
+            .query_map([], map_raw)
+            .map_err(other_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(other_error)?;
+        Ok(rows)
+    }
+
+    pub fn get_raw(&self, raw_id: &str) -> Result<Option<RawRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection.query_row(
+            "SELECT raw_id, original_filename, origin_json, content_sha256, size_bytes, captured_at, lifecycle, upload_state, storage_key, manifest_committed FROM raws WHERE raw_id = ?1",
+            [raw_id], map_raw,
+        ).optional().map_err(other_error)
+    }
+
+    pub fn upsert_authoritative_raw(&self, raw: &RawRecord) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let origin = serde_json::to_string(&raw.origin).map_err(other_error)?;
+        connection
+            .execute(
+                "INSERT INTO raws (raw_id, original_filename, origin_json, content_sha256, size_bytes, captured_at, lifecycle, upload_state, storage_key, manifest_committed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(raw_id) DO UPDATE SET
+                   original_filename = excluded.original_filename,
+                   origin_json = excluded.origin_json,
+                   size_bytes = excluded.size_bytes,
+                   captured_at = excluded.captured_at,
+                   lifecycle = excluded.lifecycle,
+                   upload_state = excluded.upload_state,
+                   storage_key = excluded.storage_key,
+                   manifest_committed = excluded.manifest_committed",
+                rusqlite::params![
+                    raw.raw_id,
+                    raw.original_filename,
+                    origin,
+                    raw.content_sha256,
+                    raw.size_bytes,
+                    raw.captured_at,
+                    raw.lifecycle,
+                    raw.upload_state,
+                    raw.storage_key,
+                    raw.manifest_committed
+                ],
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn mark_manifest_committed(&self, raw_id: &str) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection.execute(
+            "UPDATE raws SET upload_state = 'uploaded', manifest_committed = 1 WHERE raw_id = ?1",
+            [raw_id],
+        ).map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn upsert_task(&self, task_key: &str, raw_id: &str) -> Result<TaskRecord, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection.execute(
+            "INSERT OR IGNORE INTO ingestion_tasks (task_key, related_raw_id, state) VALUES (?1, ?2, 'pending')",
+            [task_key, raw_id],
+        ).map_err(other_error)?;
+        connection.query_row(
+            "SELECT task_key, related_raw_id, state, attempt_count, last_error, updated_at FROM ingestion_tasks WHERE task_key = ?1",
+            [task_key], map_task,
+        ).map_err(other_error)
+    }
+
+    pub fn begin_task_attempt(&self, task_key: &str, state: &str) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection.execute(
+            "UPDATE ingestion_tasks SET state = ?2, attempt_count = attempt_count + 1, last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE task_key = ?1",
+            [task_key, state],
+        ).map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn record_task_result(
+        &self,
+        task_key: &str,
+        raw_id: &str,
+        state: &str,
+        error: Option<&str>,
+    ) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection.execute(
+            "INSERT INTO ingestion_tasks (task_key, related_raw_id, state, attempt_count, last_error, updated_at) VALUES (?1, ?2, ?3, 0, ?4, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(task_key) DO UPDATE SET related_raw_id = excluded.related_raw_id, state = excluded.state, last_error = excluded.last_error, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+            rusqlite::params![task_key, raw_id, state, error],
+        ).map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn list_tasks(&self) -> Result<Vec<TaskRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let mut statement = connection.prepare("SELECT task_key, related_raw_id, state, attempt_count, last_error, updated_at FROM ingestion_tasks ORDER BY updated_at, task_key").map_err(other_error)?;
+        let rows = statement
+            .query_map([], map_task)
+            .map_err(other_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(other_error)?;
+        Ok(rows)
+    }
+
+    pub fn reset_task_for_replay(&self, raw_id: &str) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection.execute(
+            "UPDATE ingestion_tasks SET state = 'pending', attempt_count = 0, last_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE related_raw_id = ?1",
+            [raw_id],
+        ).map_err(other_error)?;
+        Ok(())
+    }
+}
+
+fn map_raw(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRecord> {
+    let origin_json: String = row.get(2)?;
+    Ok(RawRecord {
+        raw_id: row.get(0)?,
+        original_filename: row.get(1)?,
+        origin: serde_json::from_str(&origin_json).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                2,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?,
+        content_sha256: row.get(3)?,
+        size_bytes: row.get(4)?,
+        captured_at: row.get(5)?,
+        lifecycle: row.get(6)?,
+        upload_state: row.get(7)?,
+        storage_key: row.get(8)?,
+        deduplication_state: "canonical".to_string(),
+        manifest_committed: row.get::<_, i64>(9)? != 0,
+    })
+}
+
+fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRecord> {
+    Ok(TaskRecord {
+        task_key: row.get(0)?,
+        related_raw_id: row.get(1)?,
+        state: row.get(2)?,
+        attempt_count: row.get(3)?,
+        last_error: row.get(4)?,
+        updated_at: row.get(5)?,
+    })
 }
 
 #[derive(Debug, Serialize)]

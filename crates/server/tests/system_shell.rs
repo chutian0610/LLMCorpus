@@ -1,11 +1,16 @@
+use std::sync::Arc;
+
 use axum::http::{Request, StatusCode};
-use llmcorpus_core::{Config, RuntimeStore, initialize_repository};
+use llmcorpus_core::{
+    Config, MemoryStorage, RawBlobStorage, RawIngestionService, RuntimeStore, initialize_repository,
+};
 use llmcorpus_server::{AUTHORIZATION_PREFIX, create_router};
 use tempfile::TempDir;
 use tower::ServiceExt;
 
 struct TestSystem {
     _workspace: TempDir,
+    repository: std::path::PathBuf,
     config: Config,
     token: String,
     store: RuntimeStore,
@@ -14,6 +19,11 @@ struct TestSystem {
 fn test_system() -> TestSystem {
     let workspace = TempDir::new().unwrap();
     let repository = workspace.path().join("knowledge");
+    std::process::Command::new("git")
+        .arg("init")
+        .arg(&repository)
+        .output()
+        .unwrap();
     let runtime = workspace.path().join("runtime");
     initialize_repository(&repository, &runtime).unwrap();
     let config = Config::load(&repository).unwrap();
@@ -21,6 +31,7 @@ fn test_system() -> TestSystem {
     let store = RuntimeStore::open(&config.runtime.home).unwrap();
     TestSystem {
         _workspace: workspace,
+        repository,
         config,
         token,
         store,
@@ -30,10 +41,18 @@ fn test_system() -> TestSystem {
 #[tokio::test]
 async fn health_is_public_and_status_requires_bearer() {
     let system = test_system();
+    let storage: Arc<dyn RawBlobStorage> = Arc::new(MemoryStorage::new());
+    let ingestion = Arc::new(RawIngestionService::new(
+        system.repository.clone(),
+        system.config.clone(),
+        system.store.clone(),
+        storage,
+    ));
     let app = create_router(
         system.config.clone(),
         system.token.clone(),
         system.store.clone(),
+        ingestion,
     );
 
     let response = app
@@ -76,10 +95,18 @@ async fn health_is_public_and_status_requires_bearer() {
 #[tokio::test]
 async fn authenticated_status_and_embedded_frontend_are_served() {
     let system = test_system();
+    let storage: Arc<dyn RawBlobStorage> = Arc::new(MemoryStorage::new());
+    let ingestion = Arc::new(RawIngestionService::new(
+        system.repository.clone(),
+        system.config.clone(),
+        system.store.clone(),
+        storage,
+    ));
     let app = create_router(
         system.config.clone(),
         system.token.clone(),
         system.store.clone(),
+        ingestion,
     );
 
     let response = app
@@ -104,7 +131,7 @@ async fn authenticated_status_and_embedded_frontend_are_served() {
     assert_eq!(payload["data"]["schema_version"], 1);
     assert_eq!(payload["data"]["daemon_id"], "default");
     assert_eq!(payload["data"]["repository"], "ready");
-    assert_eq!(payload["data"]["task_queue"], "not_initialized");
+    assert_eq!(payload["data"]["task_queue"], "ready");
 
     let response = app
         .oneshot(Request::builder().uri("/").body(String::new()).unwrap())
@@ -120,7 +147,19 @@ async fn authenticated_status_and_embedded_frontend_are_served() {
 #[tokio::test]
 async fn openapi_schema_is_authenticated_and_served() {
     let system = test_system();
-    let app = create_router(system.config.clone(), system.token, system.store.clone());
+    let storage: Arc<dyn RawBlobStorage> = Arc::new(MemoryStorage::new());
+    let ingestion = Arc::new(RawIngestionService::new(
+        system.repository.clone(),
+        system.config.clone(),
+        system.store.clone(),
+        storage,
+    ));
+    let app = create_router(
+        system.config.clone(),
+        system.token,
+        system.store.clone(),
+        ingestion,
+    );
     let response = app
         .oneshot(
             Request::builder()

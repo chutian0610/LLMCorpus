@@ -1,11 +1,13 @@
 use axum::{
     Router,
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
-use llmcorpus_core::{Config, RuntimeStore};
+use std::sync::Arc;
+
+use llmcorpus_core::{Config, RawIngestionService, RuntimeStore};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -20,6 +22,7 @@ pub struct AppState {
     config: Config,
     token: String,
     store: RuntimeStore,
+    ingestion: Arc<RawIngestionService>,
 }
 
 #[derive(Debug, Serialize)]
@@ -42,15 +45,25 @@ pub struct ModelStatus {
     pub reachability: String,
 }
 
-pub fn create_router(config: Config, token: impl Into<String>, store: RuntimeStore) -> Router {
+pub fn create_router(
+    config: Config,
+    token: impl Into<String>,
+    store: RuntimeStore,
+    ingestion: Arc<RawIngestionService>,
+) -> Router {
     let state = AppState {
         config,
         token: token.into(),
         store,
+        ingestion,
     };
     Router::new()
         .route("/healthz", get(health))
         .route("/api/v1/status", get(status))
+        .route("/api/v1/raw-inbox/scan", post(scan))
+        .route("/api/v1/raws", get(raws))
+        .route("/api/v1/raws/{raw_id}", get(raw))
+        .route("/api/v1/tasks", get(tasks))
         .route("/api/v1/openapi.json", get(openapi))
         .fallback(static_asset)
         .with_state(state)
@@ -58,6 +71,76 @@ pub fn create_router(config: Config, token: impl Into<String>, store: RuntimeSto
 
 async fn health() -> &'static str {
     "ok"
+}
+
+async fn scan(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.ingestion.run_once().await {
+        Ok(report) => envelope(
+            json!({ "data": report, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "INGESTION_FAILED",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn raws(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.list_raws() {
+        Ok(raws) => envelope(
+            json!({ "data": raws, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "RAWS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn raw(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(raw_id): Path<String>,
+) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.get_raw(&raw_id) {
+        Ok(Some(raw)) => envelope(json!({ "data": raw, "error": Value::Null }), StatusCode::OK),
+        Ok(None) => error_response("RAW_NOT_FOUND", "Raw does not exist", StatusCode::NOT_FOUND),
+        Err(error) => error_response(
+            "RAW_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn tasks(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.list_tasks() {
+        Ok(tasks) => envelope(
+            json!({ "data": tasks, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "TASKS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
 }
 
 async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -88,7 +171,12 @@ pub fn system_status(
         runtime_home: config.runtime.home.to_string_lossy().into_owned(),
         index_ready: schema_version == 1,
         repository: "ready".to_string(),
-        task_queue: "not_initialized".to_string(),
+        task_queue: if store.list_tasks()?.is_empty() {
+            "ready"
+        } else {
+            "active"
+        }
+        .to_string(),
         git_sync: if config.git_sync.enabled {
             "enabled"
         } else {

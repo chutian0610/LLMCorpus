@@ -26,6 +26,79 @@
         }
       }
     }
+    ,
+    "/api/v1/raw-inbox/scan": {
+      "post": {
+        "operationId": "scanRawInbox",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {
+            "description": "Raw inbox scan report",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RawIngestionReportEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/raws": {
+      "get": {
+        "operationId": "listRaws",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {
+            "description": "Captured raw evidence",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RawListEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/raws/{raw_id}": {
+      "get": {
+        "operationId": "getRaw",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {
+            "name": "raw_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Raw evidence",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RawEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/tasks": {
+      "get": {
+        "operationId": "listTasks",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {
+            "description": "Ingestion task state",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/TaskListEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    }
   },
   "components": {
     "securitySchemes": {
@@ -39,6 +112,22 @@
             "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
           }
         }
+      },
+      "InternalServerError": {
+        "description": "The local runtime could not complete the request",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The requested object does not exist",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
+          }
+        }
       }
     },
     "schemas": {
@@ -46,6 +135,99 @@
         "type": "object",
         "properties": {
           "data": {"$ref": "#/components/schemas/SystemStatus"},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "RawRecord": {
+        "type": "object",
+        "required": [
+          "raw_id",
+          "original_filename",
+          "content_sha256",
+          "size_bytes",
+          "captured_at",
+          "lifecycle",
+          "upload_state",
+          "storage_key",
+          "manifest_committed"
+        ],
+        "properties": {
+          "raw_id": {"type": "string"},
+          "original_filename": {"type": "string"},
+          "origin": {"$ref": "#/components/schemas/RawOrigin"},
+          "content_sha256": {"type": "string"},
+          "size_bytes": {"type": "integer", "format": "int64"},
+          "captured_at": {"type": "string", "format": "date-time"},
+          "lifecycle": {"type": "string", "enum": ["active", "pinned", "archived"]},
+          "upload_state": {"type": "string", "enum": ["captured", "uploaded"]},
+          "storage_key": {"type": "string"},
+          "deduplication_state": {"type": "string", "enum": ["canonical", "deduplicated"]},
+          "manifest_committed": {"type": "boolean"}
+        }
+      },
+      "TaskRecord": {
+        "type": "object",
+        "required": [
+          "task_key",
+          "related_raw_id",
+          "state",
+          "attempt_count",
+          "last_error",
+          "updated_at"
+        ],
+        "properties": {
+          "task_key": {"type": "string"},
+          "related_raw_id": {"type": "string"},
+          "state": {"type": "string", "enum": ["pending", "captured", "uploading", "retrying", "completed", "dead_letter"]},
+          "attempt_count": {"type": "integer", "format": "int32"},
+          "last_error": {"type": "string", "nullable": true},
+          "updated_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "RawIngestionReport": {
+        "type": "object",
+        "required": ["captured", "resumed", "deduplicated", "unstable"],
+        "properties": {
+          "captured": {"type": "array", "items": {"$ref": "#/components/schemas/RawRecord"}},
+          "resumed": {"type": "array", "items": {"$ref": "#/components/schemas/RawRecord"}},
+          "deduplicated": {"type": "array", "items": {"$ref": "#/components/schemas/RawRecord"}},
+          "invalid": {"type": "array", "items": {"type": "string"}},
+          "unstable": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "RawOrigin": {
+        "type": "object",
+        "required": ["type", "local_relative_path"],
+        "properties": {
+          "type": {"type": "string", "enum": ["obsidian_clip"]},
+          "local_relative_path": {"type": "string", "nullable": true}
+        }
+      },
+      "RawIngestionReportEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"$ref": "#/components/schemas/RawIngestionReport"},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "RawListEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"type": "array", "items": {"$ref": "#/components/schemas/RawRecord"}},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "RawEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"oneOf": [{"$ref": "#/components/schemas/RawRecord"}, {"type": "null", "nullable": true}]},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "TaskListEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"type": "array", "items": {"$ref": "#/components/schemas/TaskRecord"}},
           "error": {"type": "null", "nullable": true}
         }
       },

@@ -52,3 +52,16 @@ pre {
 pre span {
   display: block;
 }
+
+h2 {
+  margin-top: 32px;
+}
+
+section article {
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+  margin-bottom: 8px;
+  border: 1px solid #2f4a5c;
+  border-radius: 12px;
+}

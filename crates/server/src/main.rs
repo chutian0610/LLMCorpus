@@ -1,12 +1,16 @@
 use std::{
     net::TcpStream,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use llmcorpus_core::{Config, DaemonLock, RuntimeStore, initialize_repository};
+use llmcorpus_core::{
+    Config, DaemonLock, DisabledStorage, RawBlobStorage, RawIngestionService, RuntimeStore,
+    WebDavStorage, initialize_repository,
+};
 use serde_json::json;
 use url::Url;
 
@@ -120,7 +124,7 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             };
             let webdav = match config_result.as_ref() {
                 Ok(config) if config.webdav.enabled => {
-                    if endpoint_reachable(&config.webdav.endpoint) {
+                    if model_endpoint_reachable(&config.webdav.endpoint) {
                         "reachable"
                     } else {
                         "unreachable"
@@ -184,9 +188,46 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             if token.is_empty() {
                 anyhow::bail!("bearer token is empty");
             }
+            let storage: Arc<dyn RawBlobStorage> = if config.webdav.enabled {
+                let username = std::env::var(&config.webdav.username_env)
+                    .context("WebDAV username is unavailable")?;
+                let password = std::env::var(&config.webdav.password_env)
+                    .context("WebDAV password is unavailable")?;
+                Arc::new(WebDavStorage::new(
+                    config.webdav.endpoint.clone(),
+                    username,
+                    password,
+                ))
+            } else {
+                Arc::new(DisabledStorage)
+            };
+            let repository_path = path.canonicalize()?;
+            let ingestion = Arc::new(RawIngestionService::new(
+                repository_path.clone(),
+                config.clone(),
+                store.clone(),
+                storage.clone(),
+            ));
+            let background_interval = Duration::from_secs(
+                config
+                    .tasks
+                    .stability_interval_seconds
+                    .max(1)
+                    .saturating_mul(2),
+            );
+            let background_ingestion = ingestion.clone();
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(background_interval);
+                loop {
+                    interval.tick().await;
+                    if let Err(error) = background_ingestion.run_once().await {
+                        tracing::warn!("Raw ingestion scan failed: {error}");
+                    }
+                }
+            });
             let bind = config.runtime.api_bind.get();
             let listener = tokio::net::TcpListener::bind(bind).await?;
-            let router = llmcorpus_server::create_router(config, token, store);
+            let router = llmcorpus_server::create_router(config, token, store, ingestion);
             tracing::info!("LLMCorpus listening on {bind}");
             axum::serve(listener, router)
                 .with_graceful_shutdown(async {
@@ -228,10 +269,6 @@ fn model_endpoint_reachable(endpoint: &str) -> bool {
         return false;
     };
     TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
-}
-
-fn endpoint_reachable(endpoint: &str) -> bool {
-    model_endpoint_reachable(endpoint)
 }
 
 fn git_work_tree(path: &Path) -> bool {

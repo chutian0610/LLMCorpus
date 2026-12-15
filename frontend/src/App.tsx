@@ -10,27 +10,75 @@ type Status = {
   index_ready: boolean;
 };
 
-type ApiEnvelope = {
-  data: Status | null;
+type RawRecord = {
+  raw_id: string;
+  original_filename: string;
+  content_sha256: string;
+  upload_state: string;
+  lifecycle: string;
+  deduplication_state: string;
+};
+
+type TaskRecord = {
+  task_key: string;
+  related_raw_id: string;
+  state: string;
+  attempt_count: number;
+  last_error: string | null;
+};
+
+type ApiEnvelope<T> = {
+  data: T | null;
   error: { code: string; message: string } | null;
 };
+
+async function fetchEnvelope<T>(
+  path: string,
+  token: string,
+): Promise<ApiEnvelope<T>> {
+  const response = await fetch(path, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const payload: ApiEnvelope<T> = await response.json();
+  if (!response.ok || payload.error) {
+    throw new Error(payload.error?.message ?? "Request failed");
+  }
+  return payload;
+}
 
 export default function App() {
   const [token, setToken] = useState("");
   const [submittedToken, setSubmittedToken] = useState("");
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
-    queryFn: async (): Promise<ApiEnvelope> => {
-      const response = await fetch("/api/v1/status", {
-        headers: { Authorization: `Bearer ${submittedToken}` },
-      });
-      const payload: ApiEnvelope = await response.json();
-      if (!response.ok || payload.error) {
-        throw new Error(payload.error?.message ?? "Authentication failed");
-      }
-      return payload;
+    queryFn: async (): Promise<ApiEnvelope<Status>> => {
+      return fetchEnvelope<Status>("/api/v1/status", submittedToken);
     },
     queryKey: ["status", submittedToken],
+    retry: false,
+  });
+  const rawsQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<RawRecord[]> => {
+      const payload = await fetchEnvelope<RawRecord[]>(
+        "/api/v1/raws",
+        submittedToken,
+      );
+      return payload.data ?? [];
+    },
+    queryKey: ["raws", submittedToken],
+    retry: false,
+  });
+  const tasksQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<TaskRecord[]> => {
+      const payload = await fetchEnvelope<TaskRecord[]>(
+        "/api/v1/tasks",
+        submittedToken,
+      );
+      return payload.data ?? [];
+    },
+    queryKey: ["tasks", submittedToken],
     retry: false,
   });
 
@@ -70,6 +118,32 @@ export default function App() {
       ) : (
         <pre>Not connected</pre>
       )}
+      <section>
+        <h2>Raw evidence</h2>
+        {rawsQuery.data?.map((raw) => (
+          <article key={raw.raw_id}>
+            <span>{raw.raw_id}</span>
+            <span>{raw.original_filename}</span>
+            <span>{raw.upload_state}</span>
+            <span>{raw.lifecycle}</span>
+            <span>{raw.deduplication_state}</span>
+            <span>{raw.content_sha256}</span>
+          </article>
+        ))}
+      </section>
+      <section>
+        <h2>Ingestion tasks</h2>
+        {tasksQuery.data?.map((task) => (
+          <article key={task.task_key}>
+            <span>
+              {task.state === "completed"
+                ? "Task completed"
+                : `Task ${task.state}`}
+            </span>
+            <span>{`${task.attempt_count} attempts`}</span>
+          </article>
+        ))}
+      </section>
     </main>
   );
 }
