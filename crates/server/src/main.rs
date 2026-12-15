@@ -247,7 +247,7 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                 storage.clone(),
             ));
             let extraction = Arc::new(ExtractionService::new(
-                repository_path,
+                repository_path.clone(),
                 config.clone(),
                 store.clone(),
                 Arc::new(OpenAiCompatibleModelClient::new(
@@ -277,8 +277,18 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             });
             let bind = config.runtime.api_bind.get();
             let listener = tokio::net::TcpListener::bind(bind).await?;
+            let proposal_service = Arc::new(llmcorpus_core::ProposalService::new(
+                repository_path.clone(),
+                config.clone(),
+                store.clone(),
+            ));
             let router = llmcorpus_server::create_router_with_extraction(
-                config, token, store, ingestion, extraction,
+                config,
+                token,
+                store,
+                ingestion,
+                extraction,
+                proposal_service,
             );
             tracing::info!("LLMCorpus listening on {bind}");
             axum::serve(listener, router)

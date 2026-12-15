@@ -174,6 +174,11 @@ async fn source_and_extraction_records_are_inspectable() {
             store.clone(),
             Arc::new(TestModelClient::new()),
         )),
+        Arc::new(llmcorpus_core::ProposalService::new(
+            repository.clone(),
+            config.clone(),
+            store.clone(),
+        )),
     );
 
     let scan = request(app.clone(), "POST", "/api/v1/raw-inbox/scan", &token, None).await;

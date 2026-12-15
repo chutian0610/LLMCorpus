@@ -143,6 +143,14 @@ describe("system status", () => {
       }),
       { status: 200 },
     );
+    const proposalsResponse = new Response(
+      JSON.stringify({ data: [], error: null }),
+      { status: 200 },
+    );
+    const assertionsResponse = new Response(
+      JSON.stringify({ data: [], error: null }),
+      { status: 200 },
+    );
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/v1/raws")) return rawsResponse;
@@ -151,6 +159,8 @@ describe("system status", () => {
       if (url.endsWith("/api/v1/sources")) return sourcesResponse;
       if (url.endsWith("/api/v1/extraction-records"))
         return extractionRecordsResponse;
+      if (url.startsWith("/api/v1/proposals")) return proposalsResponse;
+      if (url.endsWith("/api/v1/assertions")) return assertionsResponse;
       return statusResponse;
     });
     vi.stubGlobal("fetch", fetchMock);

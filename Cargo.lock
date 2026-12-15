@@ -920,6 +920,7 @@ dependencies = [
  "include_dir",
  "llmcorpus-core",
  "predicates",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

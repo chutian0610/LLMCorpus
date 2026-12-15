@@ -149,6 +149,8 @@ pub struct CandidateAssertion {
     pub citations: Vec<CitationReference>,
     pub extraction_record_id: String,
     pub lifecycle_status: String,
+    #[serde(default)]
+    pub promoted_assertion_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -209,10 +211,10 @@ pub struct ExtractionRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct SourceManifest {
+pub struct SourceManifest {
     api_version: u32,
     #[serde(flatten)]
-    source: SourceRecord,
+    pub source: SourceRecord,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -833,6 +835,7 @@ impl ExtractionService {
                     citations: candidate.citations.clone(),
                     extraction_record_id: context.extraction_id.to_string(),
                     lifecycle_status: "new".to_string(),
+                    promoted_assertion_id: None,
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;
@@ -1255,7 +1258,7 @@ fn build_user_prompt(raw: &RawRecord, chunks: &[ChunkRecord]) -> String {
     prompt
 }
 
-fn render_source_page(source: &SourceRecord) -> String {
+pub fn render_source_page(source: &SourceRecord) -> String {
     let mut page = format!(
         "---\n{}\n---\n\n# {}\n\n## Summary\n{}\n\n## Key Points\n",
         serde_yaml::to_string(&SourceManifest {
@@ -1345,7 +1348,7 @@ fn render_page_endpoint(page_id: Option<&str>, title: &str) -> String {
     }
 }
 
-fn parse_source_manifest(content: &str) -> Result<SourceManifest, ConfigError> {
+pub fn parse_source_manifest(content: &str) -> Result<SourceManifest, ConfigError> {
     let content = content.trim();
     let rest = content
         .strip_prefix("---\n")

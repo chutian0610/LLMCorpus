@@ -129,6 +129,10 @@ _Avoid_: duplicate page, mirror page
 The governed change that moves one **Candidate Assertion** into an **Assertion** on its **Canonical Wiki Page**.
 _Avoid_: approval, auto-write
 
+**Canonical Assertion**:
+The one promoted **Assertion** that a **Candidate Assertion** becomes after an approved **Candidate Promotion**; it lives on exactly one **Canonical Wiki Page** and keeps the candidate id as its lineage.
+_Avoid_: final fact, promoted note
+
 **Knowledge Base**:
 The whole governed corpus of Sources, Wiki Pages, Assertions, indexes, and archives managed as one system.
 _Avoid_: vault, workspace
