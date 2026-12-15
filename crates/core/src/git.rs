@@ -70,6 +70,35 @@ pub fn unstage(repository: &Path, paths: &[PathBuf]) -> Result<(), ConfigError> 
     Ok(())
 }
 
+/// Reads the content of a file at the given commit.
+pub fn file_at_commit(
+    repository: &Path,
+    commit: &str,
+    relative_path: &str,
+) -> Result<Option<String>, ConfigError> {
+    let output = run(repository, &["show", &format!("{commit}:{relative_path}")])?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8_lossy(&output.stdout).to_string()))
+}
+
+/// Restores one repository-relative path from the given commit.
+pub fn restore_from_commit(
+    repository: &Path,
+    commit: &str,
+    relative_path: &str,
+) -> Result<(), ConfigError> {
+    let output = run(repository, &["checkout", commit, "--", relative_path])?;
+    if !output.status.success() {
+        return Err(other_error(format!(
+            "git checkout {commit} -- {relative_path} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(())
+}
+
 /// Returns the porcelain status of the given repository-relative paths.
 pub fn status_porcelain(repository: &Path, relative: &[String]) -> Result<String, ConfigError> {
     let mut arguments = vec!["status", "--porcelain", "--"];

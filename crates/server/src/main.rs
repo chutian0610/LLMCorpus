@@ -8,7 +8,7 @@ use std::{
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use llmcorpus_core::{
-    Config, DaemonLock, DisabledStorage, ExtractionService, KnowledgeIndex,
+    Config, DaemonLock, DisabledStorage, ExtractionService, HumanEditService, KnowledgeIndex,
     OpenAiCompatibleModelClient, RawBlobStorage, RawIngestionService, RuntimeStore, WebDavStorage,
     initialize_repository,
 };
@@ -274,6 +274,13 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             );
             let background_ingestion = ingestion.clone();
             let background_extraction = extraction.clone();
+            let background_edits = Arc::new(HumanEditService::new(
+                repository_path.clone(),
+                config.clone(),
+                store.clone(),
+            ));
+            let mut observed_hashes: std::collections::HashMap<String, String> =
+                std::collections::HashMap::new();
             tokio::spawn(async move {
                 let mut interval = tokio::time::interval(background_interval);
                 loop {
@@ -283,6 +290,27 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                     }
                     if let Err(error) = background_extraction.run_once().await {
                         tracing::warn!("Source extraction failed: {error}");
+                    }
+                    match background_edits.observe() {
+                        Ok(observations) => {
+                            let mut stable = Vec::new();
+                            let mut current = std::collections::HashMap::new();
+                            for observation in observations {
+                                let hash = observation.content_hash();
+                                current.insert(observation.file_path.clone(), hash.clone());
+                                if observed_hashes.get(&observation.file_path) == Some(&hash) {
+                                    stable.push(observation);
+                                }
+                            }
+                            observed_hashes = current;
+                            if !stable.is_empty()
+                                && let Err(error) =
+                                    background_edits.capture_observations(stable, None)
+                            {
+                                tracing::warn!("Direct edit capture failed: {error}");
+                            }
+                        }
+                        Err(error) => tracing::warn!("Direct edit observation failed: {error}"),
                     }
                 }
             });

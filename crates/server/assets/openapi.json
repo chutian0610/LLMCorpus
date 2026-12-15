@@ -434,6 +434,51 @@
           "500": {"$ref": "#/components/responses/InternalServerError"}
         }
       }
+    },
+    "/api/v1/edits/scan": {
+      "post": {
+        "operationId": "scanDirectEdits",
+        "summary": "Validate the working-tree Markdown edits and capture them as proposals or quarantines",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "The edit scan report"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/quarantine": {
+      "get": {
+        "operationId": "listQuarantine",
+        "summary": "List the quarantined direct edits with their validation errors and recovery guidance",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "The quarantined direct edits"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/quarantine/{quarantine_id}": {
+      "get": {
+        "operationId": "getQuarantine",
+        "summary": "Read one quarantined direct edit with its preserved content",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {
+            "name": "quarantine_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The quarantined direct edit"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
     }
   },
   "components": {

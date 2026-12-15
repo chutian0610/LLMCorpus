@@ -15,7 +15,7 @@ use crate::{
     extraction::{CandidateAssertion, SourceManifest, parse_source_manifest, render_source_page},
     git,
     ids::StableId,
-    markdown::{split_frontmatter, split_sections},
+    markdown::{extract_fenced, fence_content, split_frontmatter, split_sections},
     repo::{ConfigError, other_error},
     runtime::RuntimeStore,
     search::page_search_documents,
@@ -164,13 +164,27 @@ impl ValidationIssue {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposalTarget {
-    pub page_id: String,
-    pub page_title: String,
-    pub new_page: bool,
-    pub page_before_sha256: Option<String>,
+    /// The Stable ID of the object the proposal changes.
+    #[serde(alias = "page_id")]
+    pub object_id: String,
+    /// The human readable title of the object the proposal changes.
+    #[serde(alias = "page_title")]
+    pub object_title: String,
+    /// The object type, such as `wiki_page` or `source_page`.
+    #[serde(default)]
+    pub object_type: String,
+    /// The repository-relative path of the changed file.
+    #[serde(default)]
+    pub file_path: Option<String>,
+    /// Reports whether the proposal creates the object.
+    #[serde(alias = "new_page")]
+    pub new_object: bool,
+    /// The hash of the authoritative content before the change.
+    #[serde(alias = "page_before_sha256")]
+    pub before_sha256: Option<String>,
     pub source_id: Option<String>,
     pub candidate_status_before: Option<String>,
-    pub assertion_id: String,
+    pub assertion_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +255,8 @@ pub struct ProposalView {
     pub validation_hash: Option<String>,
     pub validation_result: Option<String>,
     pub validation_errors: Vec<String>,
+    /// The raw validation output recorded in the proposal.
+    pub validation: String,
     pub approver: Option<String>,
     pub applied_commit_subject: Option<String>,
     pub application: Option<ProposalApplication>,
@@ -269,11 +285,28 @@ pub struct ProposalApplicationOutcome {
     pub status: ProposalStatus,
     pub commit: Option<String>,
     pub assertion_id: Option<String>,
-    pub page_id: Option<String>,
+    pub object_id: Option<String>,
     pub candidate_id: Option<String>,
     pub validation_hash: Option<String>,
     pub errors: Vec<String>,
     pub message: String,
+}
+
+/// One direct Markdown edit that the daemon turns into a Human Edit Proposal.
+#[derive(Debug, Clone)]
+pub struct HumanEditRequest {
+    pub file_path: String,
+    pub object_id: String,
+    pub object_type: String,
+    pub object_title: String,
+    pub new_object: bool,
+    pub before_content: Option<String>,
+    pub after_content: String,
+    pub affected_ids: Vec<String>,
+    pub validation: crate::edits::EditValidation,
+    pub base_commit: Option<String>,
+    pub actor: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Error)]
@@ -318,6 +351,7 @@ pub struct ProposalRecord {
     pub title: String,
     pub candidate_id: Option<String>,
     pub source_id: Option<String>,
+    /// The Stable ID of the object the proposal targets.
     pub target_page_id: Option<String>,
     pub assertion_id: Option<String>,
     pub affected_ids: Vec<String>,
@@ -483,7 +517,7 @@ impl ProposalService {
             .to_string();
         let wiki_document = self.wiki_document(&target, &now)?;
         let before_wiki_content =
-            read_optional(&wiki_page_path(&self.repository, &target.page_id))?;
+            read_optional(&wiki_page_path(&self.repository, &target.object_id))?;
         let after_document = document_with_assertion(
             &wiki_document,
             &assertion_id,
@@ -496,7 +530,7 @@ impl ProposalService {
         let base_commit = git::head_commit(&self.repository)?;
 
         let target = ProposalTarget {
-            assertion_id: assertion_id.clone(),
+            assertion_id: Some(assertion_id.clone()),
             candidate_status_before: Some(candidate.lifecycle_status.clone()),
             ..target
         };
@@ -513,12 +547,12 @@ impl ProposalService {
             status: ProposalStatus::Proposed,
             created_from: "extraction".to_string(),
             author: request.actor.clone(),
-            risk: if target.new_page { "medium" } else { "low" }.to_string(),
+            risk: if target.new_object { "medium" } else { "low" }.to_string(),
             extraction_id: Some(candidate.extraction_record_id.clone()),
             candidate_id: Some(candidate.candidate_id.clone()),
             source_id: Some(source.source.source_id.clone()),
             target: target.clone(),
-            affected_ids: vec![target.page_id.clone(), assertion_id.clone()],
+            affected_ids: vec![target.object_id.clone(), assertion_id.clone()],
             evidence_chunk_ids,
             sensitivity: self.config.sensitivity.default,
             base_commit: base_commit.clone(),
@@ -536,7 +570,7 @@ impl ProposalService {
             reason: request.reason.clone().unwrap_or_else(|| {
                 format!(
                     "Promote candidate assertion {} into {}.",
-                    candidate.candidate_id, target.page_title
+                    candidate.candidate_id, target.object_title
                 )
             }),
             evidence: render_evidence(&candidate),
@@ -565,6 +599,167 @@ impl ProposalService {
         self.view_of(&document)
     }
 
+    /// Captures one validated direct Markdown edit as a Human Edit Proposal.
+    ///
+    /// The proposal is the only file that is committed; the edited file stays provisional
+    /// in the working tree until the proposal is approved.
+    pub fn create_human_edit(
+        &self,
+        request: HumanEditRequest,
+    ) -> Result<ProposalView, ProposalError> {
+        let proposal_id = StableId::generate(PROPOSAL_ID_PREFIX)?.as_str().to_string();
+        let now = Utc::now().to_rfc3339();
+        let target = ProposalTarget {
+            object_id: request.object_id.clone(),
+            object_title: request.object_title.clone(),
+            object_type: request.object_type.clone(),
+            file_path: Some(request.file_path.clone()),
+            new_object: request.new_object,
+            before_sha256: request
+                .before_content
+                .as_ref()
+                .map(|content| sha256_hex(content.as_bytes())),
+            source_id: None,
+            candidate_status_before: None,
+            assertion_id: request
+                .affected_ids
+                .iter()
+                .find(|id| id.starts_with(ASSERTION_ID_PREFIX))
+                .cloned(),
+        };
+        let validation_hash = sha256_hex(request.after_content.as_bytes());
+        let mut evidence = format!("- file: `{}`\n", request.file_path);
+        evidence.push_str(&format!("- object type: {}\n", request.object_type));
+        evidence.push_str(&format!(
+            "- affected ids: {}\n",
+            request.affected_ids.join(", ")
+        ));
+        evidence.push_str(&format!(
+            "- validation errors: {}\n",
+            request.validation.errors.len()
+        ));
+        for warning in &request.validation.warnings {
+            evidence.push_str(&format!(
+                "- warning {}: {}\n",
+                warning.rule, warning.message
+            ));
+        }
+        let frontmatter = ProposalFrontmatter {
+            proposal_id: proposal_id.clone(),
+            title: format!("Human edit of {}", request.file_path),
+            kind: ProposalKind::HumanEdit,
+            status: ProposalStatus::Proposed,
+            created_from: "human_edit".to_string(),
+            author: request.actor.clone(),
+            risk: if request.new_object { "medium" } else { "low" }.to_string(),
+            extraction_id: None,
+            candidate_id: None,
+            source_id: None,
+            target: target.clone(),
+            affected_ids: request.affected_ids.clone(),
+            evidence_chunk_ids: Vec::new(),
+            sensitivity: self.config.sensitivity.default,
+            base_commit: request.base_commit.clone(),
+            validation_hash: Some(validation_hash),
+            validation_result: Some("passed".to_string()),
+            check_results: Vec::new(),
+            approver: None,
+            applied_commit_subject: None,
+            application: None,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let document = ProposalDocument {
+            frontmatter,
+            reason: request.reason,
+            evidence: evidence.trim_end().to_string(),
+            before: request
+                .before_content
+                .unwrap_or_else(|| "(absent)".to_string()),
+            after: request.after_content,
+            validation: render_validation("passed", &[], &now),
+            application: render_application_pending(),
+        };
+        let path = self.proposal_path(&proposal_id);
+        std::fs::write(&path, render_proposal(&document)).map_err(other_error)?;
+        git::commit_paths(
+            &self.repository,
+            &self.config,
+            std::slice::from_ref(&path),
+            &format!("chore(proposals): propose {proposal_id}"),
+        )?;
+        let mut record = proposal_record_from_document(&document);
+        record.validation_result = Some("passed".to_string());
+        self.store.save_proposal(&record)?;
+        self.view_of(&document)
+    }
+
+    /// Lists the open Human Edit Proposals that target the given file.
+    pub fn pending_human_edits(&self, file_path: &str) -> Result<Vec<ProposalView>, ProposalError> {
+        let mut views = Vec::new();
+        for document in self.list_documents()? {
+            if document.frontmatter.kind != ProposalKind::HumanEdit {
+                continue;
+            }
+            if document.frontmatter.status != ProposalStatus::Proposed {
+                continue;
+            }
+            if document.frontmatter.target.file_path.as_deref() != Some(file_path) {
+                continue;
+            }
+            views.push(self.view_of(&document)?);
+        }
+        Ok(views)
+    }
+
+    /// Marks a Human Edit Proposal obsolete because a newer direct edit replaced it.
+    pub fn obsolete_human_edit(
+        &self,
+        proposal_id: &str,
+        reason: &str,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let Some(document) = self.read_document(proposal_id)? else {
+            return Err(ProposalError::NotFound {
+                proposal_id: proposal_id.to_string(),
+            });
+        };
+        let now = Utc::now().to_rfc3339();
+        let mut obsolete = document.clone();
+        obsolete.frontmatter.status = ProposalStatus::Obsolete;
+        obsolete.frontmatter.updated_at = now.clone();
+        obsolete.application = render_application(
+            "obsolete",
+            "local-user",
+            &now,
+            document.frontmatter.base_commit.as_deref(),
+            None,
+            Some(reason),
+        );
+        let path = self.proposal_path(proposal_id);
+        std::fs::write(&path, render_proposal(&obsolete)).map_err(other_error)?;
+        git::commit_paths(
+            &self.repository,
+            &self.config,
+            std::slice::from_ref(&path),
+            &format!("chore(proposals): obsolete {proposal_id}"),
+        )?;
+        let mut record = proposal_record_from_document(&obsolete);
+        record.validation_result = Some("passed".to_string());
+        self.store.save_proposal(&record)?;
+        Ok(ProposalApplicationOutcome {
+            proposal_id: proposal_id.to_string(),
+            result: ApplicationResult::Rejected,
+            status: ProposalStatus::Obsolete,
+            commit: None,
+            assertion_id: obsolete.frontmatter.target.assertion_id.clone(),
+            object_id: Some(obsolete.frontmatter.target.object_id.clone()),
+            candidate_id: None,
+            validation_hash: obsolete.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: reason.to_string(),
+        })
+    }
+
     /// Revalidates a proposal and applies it as one atomic authoritative change.
     pub async fn approve(
         &self,
@@ -584,6 +779,9 @@ impl ProposalService {
                 proposal_id: proposal_id.to_string(),
             });
         };
+        if document.frontmatter.kind == ProposalKind::HumanEdit {
+            return self.approve_human_edit(&document, actor).await;
+        }
         if document.frontmatter.kind != ProposalKind::CandidateAssertionPromotion {
             return Err(ProposalError::Invalid {
                 proposal_id: proposal_id.to_string(),
@@ -645,6 +843,12 @@ impl ProposalService {
         if document.frontmatter.status == ProposalStatus::Rejected {
             return Ok(self.rejected_outcome(&document));
         }
+        if document.frontmatter.kind == ProposalKind::HumanEdit {
+            let file_path = document.frontmatter.target.file_path.clone();
+            if let Some(file_path) = file_path {
+                crate::edits::restore_from_head(&self.repository, &file_path)?;
+            }
+        }
         let now = Utc::now().to_rfc3339();
         let mut rejected = document.clone();
         rejected.frontmatter.status = ProposalStatus::Rejected;
@@ -679,6 +883,242 @@ impl ProposalService {
         Ok(self.rejected_outcome(&rejected))
     }
 
+    /// Applies one Human Edit Proposal as one atomic authoritative change.
+    async fn approve_human_edit(
+        &self,
+        document: &ProposalDocument,
+        actor: &str,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let target = &document.frontmatter.target;
+        let Some(file_path) = target.file_path.clone() else {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the human edit proposal does not name an edited file".to_string(),
+                issues: Vec::new(),
+            });
+        };
+        if document.frontmatter.status == ProposalStatus::Rejected {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the proposal was already rejected".to_string(),
+                issues: Vec::new(),
+            });
+        }
+        if document.frontmatter.status == ProposalStatus::Applied {
+            return self.replay_human_edit(document);
+        }
+
+        let absolute = self.repository.join(&file_path);
+        let Some(current) = read_optional(&absolute)? else {
+            let error = ProposalError::Invalid {
+                proposal_id: proposal_id.clone(),
+                reason: "the edited file no longer exists".to_string(),
+                issues: vec![ValidationIssue::Invalid(
+                    "the edited file was removed after the proposal was captured".to_string(),
+                )],
+            };
+            self.record_validation_failure(document, &error)?;
+            return Err(error);
+        };
+        let current_hash = sha256_hex(current.as_bytes());
+        if document.frontmatter.validation_hash.as_deref() != Some(current_hash.as_str()) {
+            let error = ProposalError::Invalid {
+                proposal_id: proposal_id.clone(),
+                reason: "the edited file changed after the proposal was captured".to_string(),
+                issues: vec![ValidationIssue::Invalid(
+                    "the working tree no longer matches the captured edit; reject the proposal and run a new edit scan"
+                        .to_string(),
+                )],
+            };
+            self.record_validation_failure(document, &error)?;
+            return Err(error);
+        }
+
+        let head = git::head_commit(&self.repository)?;
+        let head_content = match &head {
+            Some(commit) => git::file_at_commit(&self.repository, commit, &file_path)?,
+            None => None,
+        };
+        let before_matches = match (&target.before_sha256, &head_content) {
+            (Some(expected), Some(content)) => &sha256_hex(content.as_bytes()) == expected,
+            (None, None) => true,
+            _ => false,
+        };
+        if !before_matches {
+            let error = ProposalError::Invalid {
+                proposal_id: proposal_id.clone(),
+                reason: "the authoritative file changed in Git after the proposal was captured"
+                    .to_string(),
+                issues: vec![ValidationIssue::Ambiguous(
+                    "the Git HEAD state no longer matches the captured before-state, so the edit is ambiguous"
+                        .to_string(),
+                )],
+            };
+            self.record_validation_failure(document, &error)?;
+            return Err(error);
+        }
+
+        let validation =
+            crate::edits::validate_edit(&self.repository, &self.store, &file_path, &current);
+        if !validation.is_valid() {
+            let issues = validation
+                .errors
+                .iter()
+                .map(|error| ValidationIssue::Invalid(format!("{}: {}", error.rule, error.message)))
+                .collect();
+            let error = ProposalError::Invalid {
+                proposal_id: proposal_id.clone(),
+                reason: "the captured edit no longer passes validation".to_string(),
+                issues,
+            };
+            self.record_validation_failure(document, &error)?;
+            return Err(error);
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let commit_subject = format!("feat(knowledge): apply the human edit of {file_path}");
+        let commit_message =
+            format!("{commit_subject}\n\nproposal_id: {proposal_id}\napproved_by: {actor}");
+        let mut applied = document.clone();
+        applied.frontmatter.status = ProposalStatus::Applied;
+        applied.frontmatter.updated_at = now.clone();
+        applied.frontmatter.approver = Some(actor.to_string());
+        applied.frontmatter.applied_commit_subject = Some(commit_subject.clone());
+        applied.frontmatter.validation_result = Some("passed".to_string());
+        applied.frontmatter.check_results = Vec::new();
+        applied.frontmatter.application = Some(ProposalApplication {
+            result: ApplicationResult::Applied,
+            actor: actor.to_string(),
+            at: now.clone(),
+            base_commit: head.clone(),
+            commit_subject: Some(commit_subject.clone()),
+            error: None,
+        });
+        applied.validation = render_validation("passed", &[], &now);
+        applied.application = render_application(
+            "applied",
+            actor,
+            &now,
+            head.as_deref(),
+            Some(&commit_subject),
+            None,
+        );
+
+        let proposal_path = self.proposal_path(&proposal_id);
+        let original_proposal = read_optional(&proposal_path)?;
+        let original_file = read_optional(&absolute)?;
+        let write_result = (|| -> Result<(), ConfigError> {
+            std::fs::write(&absolute, &current).map_err(other_error)?;
+            std::fs::write(&proposal_path, render_proposal(&applied)).map_err(other_error)?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            self.restore_files(&[
+                (&absolute, original_file.as_deref()),
+                (&proposal_path, original_proposal.as_deref()),
+            ]);
+            return Err(ProposalError::Config(error));
+        }
+
+        let commit = match git::commit_paths(
+            &self.repository,
+            &self.config,
+            &[absolute.clone(), proposal_path.clone()],
+            &commit_message,
+        ) {
+            Ok(commit) => commit,
+            Err(error) => {
+                self.restore_files(&[
+                    (&absolute, original_file.as_deref()),
+                    (&proposal_path, original_proposal.as_deref()),
+                ]);
+                return Err(self.record_failure(document, actor, &error.to_string()));
+            }
+        };
+
+        if self.fault == Some(ApplyFault::AfterCommitBeforeIndex) {
+            return Err(ProposalError::Config(other_error(format!(
+                "the human edit was committed as {commit} but the derived index update failed; replay the proposal to repair the index"
+            ))));
+        }
+
+        if let Err(error) = self.rebuild_knowledge_index() {
+            return Err(ProposalError::Config(other_error(format!(
+                "the human edit was committed as {commit} but the derived index update failed: \
+                 {error}; replay the proposal to repair the index"
+            ))));
+        }
+        let mut record = proposal_record_from_document(&applied);
+        record.status = ProposalStatus::Applied.as_str().to_string();
+        record.validation_result = Some("passed".to_string());
+        record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
+        record.application_actor = Some(actor.to_string());
+        record.application_at = Some(now);
+        self.store.save_proposal(&record)?;
+        self.store.set_proposal_application(&proposal_id, &commit)?;
+
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit: Some(commit),
+            assertion_id: target.assertion_id.clone(),
+            object_id: Some(target.object_id.clone()),
+            candidate_id: None,
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the human edit was applied as one authoritative change".to_string(),
+        })
+    }
+
+    /// Repairs the derived index of an already applied Human Edit Proposal.
+    fn replay_human_edit(
+        &self,
+        document: &ProposalDocument,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let commit = self
+            .store
+            .get_proposal(&proposal_id)
+            .ok()
+            .flatten()
+            .and_then(|record| record.application_commit)
+            .or_else(|| {
+                let application = document.frontmatter.application.as_ref()?;
+                let subject = application.commit_subject.clone()?;
+                let base = application
+                    .base_commit
+                    .clone()
+                    .or_else(|| document.frontmatter.base_commit.clone());
+                git::find_commit(&self.repository, &subject, base.as_deref())
+                    .ok()
+                    .flatten()
+            });
+        self.rebuild_knowledge_index()?;
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit,
+            assertion_id: document.frontmatter.target.assertion_id.clone(),
+            object_id: Some(document.frontmatter.target.object_id.clone()),
+            candidate_id: None,
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the proposal was already applied; the derived index was rebuilt".to_string(),
+        })
+    }
+
+    /// Rebuilds every derived projection from the authoritative Markdown.
+    fn rebuild_knowledge_index(&self) -> Result<(), ProposalError> {
+        let index = crate::knowledge_index::KnowledgeIndex::new(
+            self.repository.clone(),
+            self.store.clone(),
+        );
+        index.rebuild().map(|_| ()).map_err(ProposalError::Config)
+    }
+
     async fn apply(
         &self,
         document: &ProposalDocument,
@@ -695,7 +1135,12 @@ impl ProposalService {
                 .candidate_id
                 .clone()
                 .unwrap_or_else(|| "candidate".to_string()),
-            document.frontmatter.target.assertion_id
+            document
+                .frontmatter
+                .target
+                .assertion_id
+                .clone()
+                .unwrap_or_default()
         );
         let commit_message = format!(
             "{commit_subject}\n\nproposal_id: {}\napproved_by: {actor}",
@@ -728,7 +1173,7 @@ impl ProposalService {
         );
 
         let proposal_path = self.proposal_path(&proposal_id);
-        let wiki_path = wiki_page_path(&self.repository, &document.frontmatter.target.page_id);
+        let wiki_path = wiki_page_path(&self.repository, &document.frontmatter.target.object_id);
         let source_path = source_path(
             &self.repository,
             document
@@ -783,8 +1228,8 @@ impl ProposalService {
             result: ApplicationResult::Applied,
             status: ProposalStatus::Applied,
             commit: Some(commit),
-            assertion_id: Some(document.frontmatter.target.assertion_id.clone()),
-            page_id: Some(document.frontmatter.target.page_id.clone()),
+            assertion_id: document.frontmatter.target.assertion_id.clone(),
+            object_id: Some(document.frontmatter.target.object_id.clone()),
             candidate_id: document.frontmatter.candidate_id.clone(),
             validation_hash: document.frontmatter.validation_hash.clone(),
             errors: Vec::new(),
@@ -804,8 +1249,8 @@ impl ProposalService {
         let candidate = &validation.candidate;
         let now = Utc::now().to_rfc3339();
         self.store.save_assertion(&AssertionRecord {
-            assertion_id: target.assertion_id.clone(),
-            page_id: target.page_id.clone(),
+            assertion_id: target.assertion_id.clone().unwrap_or_default(),
+            page_id: target.object_id.clone(),
             candidate_id: document.frontmatter.candidate_id.clone(),
             source_id: document.frontmatter.source_id.clone(),
             label: validation.assertion.label.clone(),
@@ -895,8 +1340,8 @@ impl ProposalService {
             result: ApplicationResult::Applied,
             status: ProposalStatus::Applied,
             commit,
-            assertion_id: Some(target.assertion_id.clone()),
-            page_id: Some(target.page_id.clone()),
+            assertion_id: target.assertion_id.clone(),
+            object_id: Some(target.object_id.clone()),
             candidate_id: document.frontmatter.candidate_id.clone(),
             validation_hash: document.frontmatter.validation_hash.clone(),
             errors: Vec::new(),
@@ -906,13 +1351,13 @@ impl ProposalService {
 
     fn replay_index(&self, document: &ProposalDocument, commit: &str) -> Result<(), ProposalError> {
         let target = &document.frontmatter.target;
-        let wiki_path = wiki_page_path(&self.repository, &target.page_id);
+        let wiki_path = wiki_page_path(&self.repository, &target.object_id);
         let wiki_content = read_optional(&wiki_path)?.ok_or_else(|| {
             ProposalError::Config(other_error("the applied Wiki Page is missing"))
         })?;
         let wiki_document = parse_wiki_page(&wiki_content)?;
         let assertion = wiki_document
-            .find_assertion(&target.assertion_id)
+            .find_assertion(target.assertion_id.as_deref().unwrap_or_default())
             .cloned()
             .ok_or_else(|| {
                 ProposalError::Config(other_error(
@@ -941,7 +1386,7 @@ impl ProposalService {
         let now = Utc::now().to_rfc3339();
         self.store.save_assertion(&AssertionRecord {
             assertion_id: assertion.assertion_id.clone(),
-            page_id: target.page_id.clone(),
+            page_id: target.object_id.clone(),
             candidate_id: document.frontmatter.candidate_id.clone(),
             source_id: document.frontmatter.source_id.clone(),
             label: assertion.label.clone(),
@@ -1170,17 +1615,18 @@ impl ProposalService {
             }
         }
 
-        let wiki_path = wiki_page_path(&self.repository, &target.page_id);
+        let assertion_id = target.assertion_id.clone().unwrap_or_default();
+        let wiki_path = wiki_page_path(&self.repository, &target.object_id);
         let current_wiki = read_optional(&wiki_path)?;
-        if target.new_page {
+        if target.new_object {
             if current_wiki.is_some() {
                 errors.push(ValidationIssue::Ambiguous(format!(
                     "the target page {} was created after the proposal was drafted",
-                    target.page_id
+                    target.object_id
                 )));
             }
         } else {
-            match (&current_wiki, &target.page_before_sha256) {
+            match (&current_wiki, &target.before_sha256) {
                 (Some(content), Some(expected)) => {
                     let actual = sha256_hex(content.as_bytes());
                     if &actual != expected {
@@ -1192,7 +1638,7 @@ impl ProposalService {
                 }
                 (None, _) => errors.push(ValidationIssue::Ambiguous(format!(
                     "the target page {} no longer exists",
-                    target.page_id
+                    target.object_id
                 ))),
                 (Some(_), None) => errors.push(ValidationIssue::Ambiguous(
                     "the target page appeared after the proposal was drafted, so the patch is ambiguous"
@@ -1201,10 +1647,10 @@ impl ProposalService {
             }
         }
 
-        if self.store.get_assertion(&target.assertion_id)?.is_some() {
+        if self.store.get_assertion(&assertion_id)?.is_some() {
             errors.push(ValidationIssue::Invalid(format!(
                 "the stable id {} is already in use",
-                target.assertion_id
+                assertion_id
             )));
         }
 
@@ -1215,8 +1661,8 @@ impl ProposalService {
                 Err(error) => {
                     errors.push(ValidationIssue::Invalid(error.to_string()));
                     WikiPageDocument::new(
-                        target.page_id.clone(),
-                        target.page_title.clone(),
+                        target.object_id.clone(),
+                        target.object_title.clone(),
                         "",
                         self.config.sensitivity.default,
                         now.clone(),
@@ -1224,8 +1670,8 @@ impl ProposalService {
                 }
             },
             None => WikiPageDocument::new(
-                target.page_id.clone(),
-                target.page_title.clone(),
+                target.object_id.clone(),
+                target.object_title.clone(),
                 "",
                 self.config.sensitivity.default,
                 now.clone(),
@@ -1237,14 +1683,14 @@ impl ProposalService {
                     .to_string(),
             ));
         }
-        if wiki_document.find_assertion(&target.assertion_id).is_some() {
+        if wiki_document.find_assertion(&assertion_id).is_some() {
             errors.push(ValidationIssue::Invalid(format!(
                 "the stable id {} is already in use",
-                target.assertion_id
+                assertion_id
             )));
         }
         for page in self.wiki_pages()? {
-            if page.frontmatter.page_id == target.page_id {
+            if page.frontmatter.page_id == target.object_id {
                 continue;
             }
             if page.contains_text(&candidate.text) {
@@ -1261,7 +1707,7 @@ impl ProposalService {
 
         let new_wiki_document = document_with_assertion(
             &wiki_document,
-            &target.assertion_id,
+            &assertion_id,
             &candidate,
             &source.source.source_id,
             &source.source.title,
@@ -1272,7 +1718,7 @@ impl ProposalService {
             .last()
             .cloned()
             .unwrap_or_else(|| AssertionBlock {
-                assertion_id: target.assertion_id.clone(),
+                assertion_id: assertion_id.clone(),
                 label: assertion_label(&candidate.text),
                 text: candidate.text.clone(),
                 candidate_id: Some(candidate.candidate_id.clone()),
@@ -1291,7 +1737,7 @@ impl ProposalService {
             .find(|candidate| candidate.candidate_id == candidate_id)
         {
             candidate.lifecycle_status = "accepted".to_string();
-            candidate.promoted_assertion_id = Some(target.assertion_id.clone());
+            candidate.promoted_assertion_id = Some(assertion_id.clone());
         }
         let new_source_content = render_source_page(&new_source_document.source);
 
@@ -1332,13 +1778,21 @@ impl ProposalService {
             })?;
             let document = parse_wiki_page(&content)?;
             return Ok(ProposalTarget {
-                page_id: document.frontmatter.page_id.clone(),
-                page_title: document.frontmatter.title.clone(),
-                new_page: false,
-                page_before_sha256: Some(sha256_hex(content.as_bytes())),
+                object_id: document.frontmatter.page_id.clone(),
+                object_title: document.frontmatter.title.clone(),
+                object_type: "wiki_page".to_string(),
+                file_path: Some(
+                    relative_path(
+                        &self.repository,
+                        &wiki_page_path(&self.repository, &document.frontmatter.page_id),
+                    )
+                    .to_string(),
+                ),
+                new_object: false,
+                before_sha256: Some(sha256_hex(content.as_bytes())),
                 source_id: Some(source.source.source_id.clone()),
                 candidate_status_before: None,
-                assertion_id: String::new(),
+                assertion_id: None,
             });
         }
         let title = request
@@ -1348,13 +1802,15 @@ impl ProposalService {
             .unwrap_or_else(|| source.source.title.clone());
         let page_id = StableId::generate(PAGE_ID_PREFIX)?.as_str().to_string();
         Ok(ProposalTarget {
-            page_id,
-            page_title: title,
-            new_page: true,
-            page_before_sha256: None,
+            object_id: page_id,
+            object_title: title,
+            object_type: "wiki_page".to_string(),
+            file_path: None,
+            new_object: true,
+            before_sha256: None,
             source_id: Some(source.source.source_id.clone()),
             candidate_status_before: None,
-            assertion_id: String::new(),
+            assertion_id: None,
         })
     }
 
@@ -1363,12 +1819,12 @@ impl ProposalService {
         target: &ProposalTarget,
         timestamp: &str,
     ) -> Result<WikiPageDocument, ProposalError> {
-        let path = wiki_page_path(&self.repository, &target.page_id);
+        let path = wiki_page_path(&self.repository, &target.object_id);
         match read_optional(&path)? {
             Some(content) => Ok(parse_wiki_page(&content)?),
             None => Ok(WikiPageDocument::new(
-                target.page_id.clone(),
-                target.page_title.clone(),
+                target.object_id.clone(),
+                target.object_title.clone(),
                 "",
                 self.config.sensitivity.default,
                 timestamp.to_string(),
@@ -1479,6 +1935,7 @@ impl ProposalService {
                 .as_ref()
                 .map(|record| record.validation_errors.clone())
                 .unwrap_or_default(),
+            validation: document.validation.clone(),
             author: document.frontmatter.author.clone(),
             risk: document.frontmatter.risk.clone(),
             approver: document.frontmatter.approver.clone(),
@@ -1502,8 +1959,8 @@ impl ProposalService {
             result: ApplicationResult::Rejected,
             status: ProposalStatus::Rejected,
             commit: None,
-            assertion_id: Some(document.frontmatter.target.assertion_id.clone()),
-            page_id: Some(document.frontmatter.target.page_id.clone()),
+            assertion_id: document.frontmatter.target.assertion_id.clone(),
+            object_id: Some(document.frontmatter.target.object_id.clone()),
             candidate_id: document.frontmatter.candidate_id.clone(),
             validation_hash: document.frontmatter.validation_hash.clone(),
             errors: Vec::new(),
@@ -1532,8 +1989,8 @@ pub fn proposal_record_from_document(document: &ProposalDocument) -> ProposalRec
         title: frontmatter.title.clone(),
         candidate_id: frontmatter.candidate_id.clone(),
         source_id: frontmatter.source_id.clone(),
-        target_page_id: Some(frontmatter.target.page_id.clone()),
-        assertion_id: Some(frontmatter.target.assertion_id.clone()),
+        target_page_id: Some(frontmatter.target.object_id.clone()),
+        assertion_id: frontmatter.target.assertion_id.clone(),
         affected_ids: frontmatter.affected_ids.clone(),
         evidence_chunk_ids: frontmatter.evidence_chunk_ids.clone(),
         validation_hash: frontmatter.validation_hash.clone(),
@@ -1665,7 +2122,7 @@ fn render_evidence(candidate: &CandidateAssertion) -> String {
 }
 
 fn render_before(target: &ProposalTarget, wiki_content: Option<&str>) -> String {
-    let mut before = format!("### {}\n\n", target.page_id);
+    let mut before = format!("### {}\n\n", target.object_id);
     match wiki_content {
         Some(content) => before.push_str(content.trim_end()),
         None => before.push_str("(absent)"),
@@ -1685,14 +2142,14 @@ fn render_before(target: &ProposalTarget, wiki_content: Option<&str>) -> String 
 }
 
 fn render_after(target: &ProposalTarget, wiki_content: &str) -> String {
-    let mut after = format!("### {}\n\n", target.page_id);
+    let mut after = format!("### {}\n\n", target.object_id);
     after.push_str(wiki_content.trim_end());
     after.push_str("\n\n");
     if let Some(source_id) = &target.source_id {
         after.push_str(&format!("### source {source_id}\n\n"));
         after.push_str(&format!(
             "- candidate status: accepted\n- assertion: `{}`\n",
-            target.assertion_id
+            target.assertion_id.clone().unwrap_or_default()
         ));
     }
     after.trim_end().to_string()
@@ -1745,8 +2202,14 @@ pub fn render_proposal(document: &ProposalDocument) -> String {
     let mut proposal = format!("---\n{}\n---\n\n", frontmatter.trim_end());
     proposal.push_str(&format!("## Reason\n\n{}\n\n", document.reason.trim()));
     proposal.push_str(&format!("## Evidence\n\n{}\n\n", document.evidence.trim()));
-    proposal.push_str(&format!("## Before\n\n{}\n\n", document.before.trim()));
-    proposal.push_str(&format!("## After\n\n{}\n\n", document.after.trim()));
+    proposal.push_str(&format!(
+        "## Before\n\n{}\n",
+        fence_content(document.before.trim())
+    ));
+    proposal.push_str(&format!(
+        "## After\n\n{}\n",
+        fence_content(document.after.trim())
+    ));
     proposal.push_str(&format!(
         "## Validation\n\n{}\n\n",
         document.validation.trim()
@@ -1774,8 +2237,8 @@ pub fn parse_proposal(content: &str) -> Result<ProposalDocument, ConfigError> {
         frontmatter,
         reason: section("## Reason"),
         evidence: section("## Evidence"),
-        before: section("## Before"),
-        after: section("## After"),
+        before: extract_fenced(&section("## Before")).unwrap_or_else(|| section("## Before")),
+        after: extract_fenced(&section("## After")).unwrap_or_else(|| section("## After")),
         validation: section("## Validation"),
         application: section("## Application"),
     })
@@ -1806,16 +2269,16 @@ fn validation_hash(
     let mut hasher = Sha256::new();
     hasher.update(candidate_text.as_bytes());
     hasher.update([0]);
-    hasher.update(target.page_id.as_bytes());
+    hasher.update(target.object_id.as_bytes());
     hasher.update([0]);
-    hasher.update(target.assertion_id.as_bytes());
+    hasher.update(target.assertion_id.clone().unwrap_or_default().as_bytes());
     for citation in citations {
         hasher.update([0]);
         hasher.update(citation.chunk_id.as_bytes());
         hasher.update([0]);
         hasher.update(citation.content_sha256.as_bytes());
     }
-    if let Some(hash) = &target.page_before_sha256 {
+    if let Some(hash) = &target.before_sha256 {
         hasher.update([0]);
         hasher.update(hash.as_bytes());
     }

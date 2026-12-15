@@ -15,9 +15,11 @@ const proposal = {
   source_id: "src_01EXAMPLEULID0000000000",
   extraction_id: "ext_01EXAMPLEULID000000000000",
   target: {
-    page_id: "page_01EXAMPLEULID0000000000",
-    page_title: "Example Evidence",
-    new_page: true,
+    object_id: "page_01EXAMPLEULID0000000000",
+    object_title: "Example Evidence",
+    object_type: "wiki_page",
+    file_path: "wiki/page_01EXAMPLEULID0000000000.md",
+    new_object: true,
     assertion_id: "as_01EXAMPLEULID0000000000",
   },
   affected_ids: [
@@ -30,6 +32,7 @@ const proposal = {
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   validation_result: "passed",
   validation_errors: [],
+  validation: "- result: passed",
   application: null,
   application_commit: null,
   reason: "Promote this candidate assertion into canonical knowledge.",
@@ -66,7 +69,7 @@ describe("proposal review", () => {
       commit:
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       assertion_id: "as_01EXAMPLEULID0000000000",
-      page_id: "page_01EXAMPLEULID0000000000",
+      object_id: "page_01EXAMPLEULID0000000000",
       candidate_id: "cad_01EXAMPLEULID0000000000",
       validation_hash: proposal.validation_hash,
       errors: [],

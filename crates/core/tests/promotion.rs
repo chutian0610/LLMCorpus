@@ -247,7 +247,7 @@ fn approving_a_proposal_promotes_one_candidate_into_one_canonical_assertion() {
         "approval creates one commit"
     );
 
-    let page_id = outcome.page_id.unwrap();
+    let page_id = outcome.object_id.unwrap();
     let page =
         std::fs::read_to_string(system.repository.join("wiki").join(format!("{page_id}.md")))
             .unwrap();
@@ -557,7 +557,7 @@ fn two_candidates_from_one_source_are_promoted_into_one_page() {
     let first_outcome = runtime
         .block_on(service.approve(&first.proposal_id, "local-user"))
         .unwrap();
-    let page_id = first_outcome.page_id.unwrap();
+    let page_id = first_outcome.object_id.unwrap();
 
     let second = service
         .create_candidate_promotion(CandidatePromotionRequest {
@@ -628,13 +628,13 @@ fn an_existing_wiki_page_receives_the_promoted_assertion() {
         actor: "local-user".to_string(),
     };
     let proposal = service.create_candidate_promotion(request).unwrap();
-    assert_eq!(proposal.target.page_id, page_id);
-    assert!(!proposal.target.new_page);
+    assert_eq!(proposal.target.object_id, page_id);
+    assert!(!proposal.target.new_object);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let outcome = runtime
         .block_on(service.approve(&proposal.proposal_id, "local-user"))
         .unwrap();
-    assert_eq!(outcome.page_id.as_deref(), Some(page_id));
+    assert_eq!(outcome.object_id.as_deref(), Some(page_id));
     let page =
         std::fs::read_to_string(system.repository.join("wiki").join(format!("{page_id}.md")))
             .unwrap();
@@ -757,7 +757,7 @@ fn the_promoted_page_links_its_source() {
         system
             .repository
             .join("wiki")
-            .join(format!("{}.md", outcome.page_id.unwrap())),
+            .join(format!("{}.md", outcome.object_id.unwrap())),
     )
     .unwrap();
     assert!(page.contains("## Sources"), "page: {page}");
@@ -824,6 +824,6 @@ fn the_proposal_record_carries_reason_evidence_and_before_after_state() {
     assert_eq!(parsed["status"], "proposed");
     assert_eq!(
         parsed["target"]["assertion_id"],
-        proposal.target.assertion_id
+        proposal.target.assertion_id.unwrap()
     );
 }

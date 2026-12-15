@@ -101,10 +101,46 @@ type ExtractionRecord = {
 };
 
 type ProposalTarget = {
-  page_id: string;
-  page_title: string;
-  new_page: boolean;
-  assertion_id: string;
+  object_id: string;
+  object_title: string;
+  object_type: string;
+  file_path: string | null;
+  new_object: boolean;
+  assertion_id: string | null;
+};
+
+type ValidationProblem = {
+  rule: string;
+  message: string;
+};
+
+type QuarantineRecord = {
+  quarantine_id: string;
+  file_path: string;
+  object_id: string;
+  object_type: string;
+  created_at: string;
+  errors: ValidationProblem[];
+  content_sha256: string;
+  restored_from_commit: string | null;
+  guidance: string;
+};
+
+type EditOutcome = {
+  file_path: string;
+  object_id: string;
+  object_type: string;
+  state: "proposal" | "quarantined" | "unchanged";
+  proposal_id: string | null;
+  quarantine_id: string | null;
+  errors: ValidationProblem[];
+};
+
+type EditScanReport = {
+  observed: number;
+  proposals: EditOutcome[];
+  quarantined: EditOutcome[];
+  unchanged: EditOutcome[];
 };
 
 type ProposalApplication = {
@@ -134,6 +170,7 @@ type Proposal = {
   validation_hash: string | null;
   validation_result: string | null;
   validation_errors: string[];
+  validation: string;
   approver: string | null;
   applied_commit_subject: string | null;
   application: ProposalApplication | null;
@@ -389,6 +426,18 @@ export default function App() {
     queryKey: ["assertions", submittedToken],
     retry: false,
   });
+  const quarantineQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<QuarantineRecord[]> => {
+      const payload = await fetchEnvelope<QuarantineRecord[]>(
+        "/api/v1/quarantine",
+        submittedToken,
+      );
+      return payload.data ?? [];
+    },
+    queryKey: ["quarantine", submittedToken],
+    retry: false,
+  });
 
   const searchQuery = useQuery({
     enabled: submittedSearch.length > 0 && submittedToken.length > 0,
@@ -470,6 +519,26 @@ export default function App() {
       return payload.data;
     },
     onSuccess: refreshKnowledge,
+  });
+  const scanEditsMutation = useMutation({
+    mutationFn: async (): Promise<EditScanReport> => {
+      const payload = await fetchEnvelope<EditScanReport>(
+        "/api/v1/edits/scan",
+        submittedToken,
+        "POST",
+        {},
+      );
+      return payload.data ?? {
+        observed: 0,
+        proposals: [],
+        quarantined: [],
+        unchanged: [],
+      };
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["quarantine"] });
+      await queryClient.invalidateQueries({ queryKey: ["proposals"] });
+    },
   });
 
   function connect(event: FormEvent<HTMLFormElement>) {
@@ -885,10 +954,12 @@ export default function App() {
             <span>{`Candidate ${proposal.candidate_id ?? "none"}`}</span>
             <span>{`Source ${proposal.source_id ?? "none"}`}</span>
             <span>{`Extraction ${proposal.extraction_id ?? "none"}`}</span>
-            <span>{`Target page ${proposal.target.page_id}`}</span>
-            <span>{`Target title ${proposal.target.page_title}`}</span>
-            <span>{`New page ${proposal.target.new_page ? "yes" : "no"}`}</span>
-            <span>{`Assertion ${proposal.target.assertion_id}`}</span>
+            <span>{`Target object ${proposal.target.object_id}`}</span>
+            <span>{`Target title ${proposal.target.object_title}`}</span>
+            <span>{`Target type ${proposal.target.object_type}`}</span>
+            <span>{`Target file ${proposal.target.file_path ?? "none"}`}</span>
+            <span>{`New object ${proposal.target.new_object ? "yes" : "no"}`}</span>
+            <span>{`Assertion ${proposal.target.assertion_id ?? "none"}`}</span>
             <span>{`Affected ${proposal.affected_ids.join(", ")}`}</span>
             <span>{`Evidence ${proposal.evidence_chunk_ids.join(", ")}`}</span>
             <span>{`Sensitivity ${proposal.sensitivity}`}</span>
@@ -899,6 +970,8 @@ export default function App() {
             {proposal.validation_errors.map((error) => (
               <span key={error}>{`Validation error ${error}`}</span>
             ))}
+            <h4>Validation</h4>
+            <pre>{proposal.validation}</pre>
             <h4>Reason</h4>
             <p>{proposal.reason}</p>
             <h4>Evidence</h4>
@@ -939,6 +1012,55 @@ export default function App() {
                 </button>
               </>
             ) : null}
+          </article>
+        ))}
+      </section>
+      <section>
+        <h2>Direct edits</h2>
+        <p>
+          A direct Markdown edit becomes a Human Edit Proposal. An invalid edit is
+          quarantined and the authoritative file is restored from Git HEAD.
+        </p>
+        <button
+          disabled={scanEditsMutation.isPending}
+          onClick={() => scanEditsMutation.mutate()}
+          type="button"
+        >
+          Scan direct edits
+        </button>
+        {scanEditsMutation.isError ? (
+          <pre role="alert">{String(scanEditsMutation.error)}</pre>
+        ) : null}
+        {scanEditsMutation.data ? (
+          <div>
+            <span>{`Observed ${scanEditsMutation.data.observed}`}</span>
+            <span>{`Proposals ${scanEditsMutation.data.proposals.length}`}</span>
+            <span>{`Quarantined ${scanEditsMutation.data.quarantined.length}`}</span>
+          </div>
+        ) : null}
+      </section>
+      <section>
+        <h2>Quarantine</h2>
+        {quarantineQuery.isError ? (
+          <pre role="alert">{String(quarantineQuery.error)}</pre>
+        ) : null}
+        {quarantineQuery.data?.length === 0 ? <p>No quarantined edits</p> : null}
+        {quarantineQuery.data?.map((record) => (
+          <article key={record.quarantine_id}>
+            <h3>{record.file_path}</h3>
+            <span>{record.quarantine_id}</span>
+            <span>{`Object ${record.object_id}`}</span>
+            <span>{`Type ${record.object_type}`}</span>
+            <span>{`Quarantined at ${record.created_at}`}</span>
+            <span>{`Restored from ${record.restored_from_commit ?? "none"}`}</span>
+            <span>{`Content hash ${record.content_sha256}`}</span>
+            {record.errors.map((error) => (
+              <span key={`${error.rule}-${error.message}`}>
+                {`${error.rule}: ${error.message}`}
+              </span>
+            ))}
+            <h4>Recovery guidance</h4>
+            <p>{record.guidance}</p>
           </article>
         ))}
       </section>

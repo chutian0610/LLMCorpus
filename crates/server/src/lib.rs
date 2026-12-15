@@ -9,7 +9,7 @@ use axum::{
 use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
-    CandidatePromotionRequest, Config, ExtractionService, KnowledgeIndex,
+    CandidatePromotionRequest, Config, ExtractionService, HumanEditService, KnowledgeIndex,
     OpenAiCompatibleModelClient, ProposalError, ProposalKind, ProposalService, ProposalStatus,
     RawIngestionService, ReadingService, RuntimeStore, SearchQuery, Sensitivity,
 };
@@ -32,6 +32,7 @@ pub struct AppState {
     proposals: Arc<ProposalService>,
     reading: Arc<ReadingService>,
     knowledge: Arc<KnowledgeIndex>,
+    edits: Arc<HumanEditService>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +72,18 @@ pub struct ApproveProposalRequest {
 pub struct RejectProposalRequest {
     pub actor: Option<String>,
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ScanEditsRequest {
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct QuarantineEntry {
+    #[serde(flatten)]
+    pub record: llmcorpus_core::QuarantineRecord,
+    pub content: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -136,7 +149,12 @@ pub fn create_router_with_extraction(
 ) -> Router {
     let repository = repository.into();
     let reading = Arc::new(ReadingService::new(repository.clone(), store.clone()));
-    let knowledge = Arc::new(KnowledgeIndex::new(repository, store.clone()));
+    let knowledge = Arc::new(KnowledgeIndex::new(repository.clone(), store.clone()));
+    let edits = Arc::new(HumanEditService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+    ));
     let state = AppState {
         config,
         token: token.into(),
@@ -146,6 +164,7 @@ pub fn create_router_with_extraction(
         proposals: proposal_service,
         reading,
         knowledge,
+        edits,
     };
     let api = Router::new()
         .route("/api/v1/status", get(status))
@@ -181,6 +200,9 @@ pub fn create_router_with_extraction(
         .route("/api/v1/pages/{page_id}", get(page))
         .route("/api/v1/assertions/{assertion_id}", get(assertion))
         .route("/api/v1/index/rebuild", post(rebuild_index))
+        .route("/api/v1/edits/scan", post(scan_edits))
+        .route("/api/v1/quarantine", get(quarantine))
+        .route("/api/v1/quarantine/{quarantine_id}", get(quarantine_entry))
         .route("/api/v1/openapi.json", get(openapi))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -489,6 +511,63 @@ async fn proposal(State(state): State<AppState>, Path(proposal_id): Path<String>
         ),
         Err(error) => error_response(
             "PROPOSAL_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn scan_edits(
+    State(state): State<AppState>,
+    request: Option<Json<ScanEditsRequest>>,
+) -> Response {
+    let reason = request.and_then(|Json(request)| request.reason);
+    match state.edits.capture(reason.as_deref()) {
+        Ok(report) => envelope(
+            json!({ "data": report, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "EDIT_SCAN_FAILED",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn quarantine(State(state): State<AppState>) -> Response {
+    match state.edits.quarantine_records() {
+        Ok(records) => envelope(
+            json!({ "data": records, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "QUARANTINE_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn quarantine_entry(
+    State(state): State<AppState>,
+    Path(quarantine_id): Path<String>,
+) -> Response {
+    match state.edits.quarantine_record(&quarantine_id) {
+        Ok(Some((record, content))) => envelope(
+            json!({
+                "data": QuarantineEntry { record, content },
+                "error": Value::Null
+            }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "QUARANTINE_NOT_FOUND",
+            "the quarantined edit does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "QUARANTINE_UNAVAILABLE",
             &error.to_string(),
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
