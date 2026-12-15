@@ -12,7 +12,7 @@ use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 5;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 6;
 
 const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                     CREATE TABLE IF NOT EXISTS sources (
@@ -146,6 +146,28 @@ const SEARCH_SCHEMA_SQL: &str = r#"
                     CREATE INDEX IF NOT EXISTS search_documents_type_idx ON search_documents(object_type);
  "#;
 
+const RELATIONSHIP_SCHEMA_SQL: &str = r#"
+                    CREATE TABLE IF NOT EXISTS relationships (
+                        relationship_id TEXT PRIMARY KEY,
+                        kind TEXT NOT NULL,
+                        from_id TEXT NOT NULL,
+                        to_id TEXT NOT NULL,
+                        relationship_type TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        confidence REAL NOT NULL,
+                        evidence_assertion_ids_json TEXT NOT NULL,
+                        evidence_chunk_ids_json TEXT NOT NULL,
+                        created_from_candidate_relationship_id TEXT NOT NULL,
+                        source_id TEXT NOT NULL,
+                        extraction_id TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS relationships_from_idx ON relationships(from_id);
+                    CREATE INDEX IF NOT EXISTS relationships_to_idx ON relationships(to_id);
+                    CREATE INDEX IF NOT EXISTS relationships_candidate_idx ON relationships(created_from_candidate_relationship_id);
+ "#;
+
 #[derive(Clone)]
 pub struct RuntimeStore {
     pub(crate) runtime_home: PathBuf,
@@ -229,11 +251,13 @@ impl RuntimeStore {
                     {source_and_extraction_schema}
                     {promotion_schema}
                     {search_schema}
-                    PRAGMA user_version = 5;
+                    {relationship_schema}
+                    PRAGMA user_version = 6;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
+                    relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 1 || found == 2 {
@@ -281,11 +305,13 @@ impl RuntimeStore {
                     {source_and_extraction_schema}
                     {promotion_schema}
                     {search_schema}
-                    PRAGMA user_version = 5;
+                    {relationship_schema}
+                    PRAGMA user_version = 6;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
+                    relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 3 {
@@ -294,10 +320,12 @@ impl RuntimeStore {
                     r#"
                     {promotion_schema}
                     {search_schema}
-                    PRAGMA user_version = 5;
+                    {relationship_schema}
+                    PRAGMA user_version = 6;
                     "#,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
+                    relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 4 {
@@ -306,9 +334,21 @@ impl RuntimeStore {
                     r#"
                     ALTER TABLE sources ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'local-only';
                     {search_schema}
-                    PRAGMA user_version = 5;
+                    {relationship_schema}
+                    PRAGMA user_version = 6;
                     "#,
                     search_schema = SEARCH_SCHEMA_SQL,
+                    relationship_schema = RELATIONSHIP_SCHEMA_SQL,
+                ))
+                .map_err(other_error)?;
+        } else if found == 5 {
+            connection
+                .execute_batch(&format!(
+                    r#"
+                    {relationship_schema}
+                    PRAGMA user_version = 6;
+                    "#,
+                    relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found != RUNTIME_SCHEMA_VERSION {

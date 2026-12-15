@@ -227,6 +227,8 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                     "runtime schema version is incompatible; migrate or rebuild the runtime index"
                 );
             }
+            let knowledge = KnowledgeIndex::new(path.canonicalize()?, store.clone());
+            knowledge.rebuild().context("rebuild the derived index")?;
             let token = match std::env::var(&config.runtime.bearer_token_env) {
                 Ok(token) if !token.trim().is_empty() => token.trim().to_string(),
                 _ => std::fs::read_to_string(llmcorpus_core::api_token_path(&config.runtime.home))

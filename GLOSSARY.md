@@ -111,7 +111,7 @@ An Assertion-like extraction produced during ingestion, stored with its **Source
 _Avoid_: draft fact, suggestion
 
 **Candidate Relationship**:
-A model-proposed semantic edge between two Wiki Pages, stored with its **Source** until a Change Proposal creates a Relationship Record.
+A model-proposed typed semantic edge between two Wiki Pages or two Sources, stored with its **Source** until a Change Proposal creates a Relationship Record.
 _Avoid_: suggested link, auto edge
 
 **Lifecycle Status**:
@@ -199,12 +199,16 @@ _Avoid_: wikilink, backlink
 A Markdown link used for reading and traversal; it does not assert a governed semantic relationship.
 _Avoid_: relationship, evidence link
 
+**Governed Graph**:
+The bounded view of **Relationship Records** around one selected object; it exposes typed semantic edges with their status and evidence, never ordinary **Navigation Links**.
+_Avoid_: link graph, mind map
+
 **Resolution Outcome**:
 The controlled result of a resolved **Dispute**: one side affirmed, one side rejected, a synthesis created, a temporal distinction recorded, or the conflict made obsolete.
 _Avoid_: winner, decision
 
 **Source Relationship**:
-A directed relationship between **Sources** that records duplication, versioning, translation, or supersession.
+A directed relationship between **Sources** that records duplication, versioning, translation, or supersession; it is a **Relationship Record** whose endpoints are Sources.
 _Avoid_: duplicate link
 
 **Decay**:

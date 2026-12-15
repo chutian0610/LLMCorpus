@@ -12,10 +12,17 @@ use thiserror::Error;
 use crate::{
     chunks::CitationReference,
     config::{Config, Sensitivity},
-    extraction::{CandidateAssertion, SourceManifest, parse_source_manifest, render_source_page},
+    extraction::{
+        CandidateAssertion, CandidateRelationship, SourceManifest, parse_source_manifest,
+        render_source_page,
+    },
     git,
     ids::StableId,
     markdown::{extract_fenced, fence_content, split_frontmatter, split_sections},
+    relationships::{
+        RELATIONSHIP_ID_PREFIX, RelationshipRecord, relationship_path, render_relationship,
+        validate_relation_type,
+    },
     repo::{ConfigError, other_error},
     runtime::RuntimeStore,
     search::page_search_documents,
@@ -29,6 +36,9 @@ pub const PROPOSAL_ID_PREFIX: &str = "proposal_";
 pub const ASSERTION_ID_PREFIX: &str = "as_";
 pub const PAGE_ID_PREFIX: &str = "page_";
 pub const PROMOTABLE_CANDIDATE_STATUSES: [&str; 3] = ["new", "validated", "proposed"];
+
+/// The lifecycle statuses of a Candidate Relationship that may still be promoted.
+pub const PROMOTABLE_RELATIONSHIP_STATUSES: [&str; 3] = ["new", "validated", "proposed"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -309,12 +319,25 @@ pub struct HumanEditRequest {
     pub reason: String,
 }
 
+/// One Candidate Relationship that a reviewer wants to promote.
+#[derive(Debug, Clone)]
+pub struct CandidateRelationshipPromotionRequest {
+    pub candidate_relationship_id: String,
+    pub reason: Option<String>,
+    pub actor: String,
+}
+
 #[derive(Debug, Error)]
 pub enum ProposalError {
     #[error("proposal {proposal_id} does not exist")]
     NotFound { proposal_id: String },
     #[error("candidate {candidate_id} does not exist")]
     CandidateNotFound { candidate_id: String },
+    #[error("candidate relationship {candidate_relationship_id} cannot be promoted: {reason}")]
+    CandidateRelationship {
+        candidate_relationship_id: String,
+        reason: String,
+    },
     #[error("proposal {proposal_id} cannot be approved: {reason}")]
     Invalid {
         proposal_id: String,
@@ -333,6 +356,7 @@ impl ProposalError {
                 .iter()
                 .map(|issue| issue.message().to_string())
                 .collect(),
+            ProposalError::CandidateRelationship { reason, .. } => vec![reason.clone()],
             _ => Vec::new(),
         }
     }
@@ -712,6 +736,283 @@ impl ProposalService {
         Ok(views)
     }
 
+    /// Drafts one promotion proposal for exactly one Candidate Relationship.
+    pub fn create_candidate_relationship_promotion(
+        &self,
+        request: CandidateRelationshipPromotionRequest,
+    ) -> Result<ProposalView, ProposalError> {
+        let proposal_id = StableId::generate(PROPOSAL_ID_PREFIX)?.as_str().to_string();
+        let now = Utc::now().to_rfc3339();
+        let validated =
+            self.revalidate_relationship_promotion(&request.candidate_relationship_id, None, &now)?;
+        let relationship_id = validated.relationship.relationship_id.clone();
+        let target = ProposalTarget {
+            object_id: relationship_id.clone(),
+            object_title: format!(
+                "{} → {} ({})",
+                validated.candidate.from_page_title,
+                validated.candidate.to_page_title,
+                validated.candidate.relation_type
+            ),
+            object_type: "relationship".to_string(),
+            file_path: Some(format!("relationships/{relationship_id}.yaml")),
+            new_object: true,
+            before_sha256: None,
+            source_id: Some(validated.source.source.source_id.clone()),
+            candidate_status_before: Some(validated.candidate.lifecycle_status.clone()),
+            assertion_id: None,
+        };
+        let evidence_chunk_ids = validated
+            .candidate
+            .citations
+            .iter()
+            .map(|citation| citation.chunk_id.clone())
+            .collect::<Vec<_>>();
+        let affected_ids = vec![
+            relationship_id.clone(),
+            validated.candidate.candidate_relationship_id.clone(),
+            validated.from_object_id.clone(),
+            validated.to_object_id.clone(),
+        ];
+        let validation_hash = relationship_validation_hash(&validated.relationship);
+        let frontmatter = ProposalFrontmatter {
+            proposal_id: proposal_id.clone(),
+            title: format!(
+                "Promote candidate relationship {}",
+                validated.candidate.candidate_relationship_id
+            ),
+            kind: ProposalKind::CandidateRelationshipPromotion,
+            status: ProposalStatus::Proposed,
+            created_from: "extraction".to_string(),
+            author: request.actor.clone(),
+            risk: "medium".to_string(),
+            extraction_id: Some(validated.candidate.extraction_record_id.clone()),
+            candidate_id: Some(validated.candidate.candidate_relationship_id.clone()),
+            source_id: Some(validated.source.source.source_id.clone()),
+            target: target.clone(),
+            affected_ids,
+            evidence_chunk_ids,
+            sensitivity: self.config.sensitivity.default,
+            base_commit: git::head_commit(&self.repository)?,
+            validation_hash: Some(validation_hash),
+            validation_result: Some("passed".to_string()),
+            check_results: Vec::new(),
+            approver: None,
+            applied_commit_subject: None,
+            application: None,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let document = ProposalDocument {
+            frontmatter,
+            reason: request.reason.clone().unwrap_or_else(|| {
+                format!(
+                    "Promote the candidate relationship {} into a governed Relationship Record.",
+                    validated.candidate.candidate_relationship_id
+                )
+            }),
+            evidence: render_relationship_evidence(&validated),
+            before: render_relationship_before(&validated),
+            after: render_relationship_after(&validated)?,
+            validation: render_validation("passed", &[], &now),
+            application: render_application_pending(),
+        };
+        let path = self.proposal_path(&proposal_id);
+        std::fs::write(&path, render_proposal(&document)).map_err(other_error)?;
+        git::commit_paths(
+            &self.repository,
+            &self.config,
+            std::slice::from_ref(&path),
+            &format!("chore(proposals): propose {proposal_id}"),
+        )?;
+        let mut record = proposal_record_from_document(&document);
+        record.validation_result = Some("passed".to_string());
+        self.store.save_proposal(&record)?;
+        self.view_of(&document)
+    }
+
+    /// Revalidates one Candidate Relationship before it becomes a Relationship Record.
+    fn revalidate_relationship_promotion(
+        &self,
+        candidate_relationship_id: &str,
+        relationship_id: Option<&str>,
+        timestamp: &str,
+    ) -> Result<ValidatedRelationshipPromotion, ProposalError> {
+        let (source, candidate) = self
+            .find_candidate_relationship(candidate_relationship_id)?
+            .ok_or_else(|| ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: "the candidate relationship does not exist".to_string(),
+            })?;
+        if candidate.lifecycle_status == "accepted" {
+            return Err(ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: "the candidate relationship is already promoted".to_string(),
+            });
+        }
+        if candidate.lifecycle_status == "rejected" {
+            return Err(ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: "the candidate relationship was rejected and must be resolved first"
+                    .to_string(),
+            });
+        }
+        if !PROMOTABLE_RELATIONSHIP_STATUSES.contains(&candidate.lifecycle_status.as_str()) {
+            return Err(ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: format!(
+                    "the candidate relationship status {} is not promotable",
+                    candidate.lifecycle_status
+                ),
+            });
+        }
+        let from_page_id =
+            candidate
+                .from_page_id
+                .clone()
+                .ok_or_else(|| ProposalError::CandidateRelationship {
+                    candidate_relationship_id: candidate_relationship_id.to_string(),
+                    reason: format!(
+                        "the endpoint {} does not resolve to a known object",
+                        candidate.from_page_title
+                    ),
+                })?;
+        let to_page_id =
+            candidate
+                .to_page_id
+                .clone()
+                .ok_or_else(|| ProposalError::CandidateRelationship {
+                    candidate_relationship_id: candidate_relationship_id.to_string(),
+                    reason: format!(
+                        "the endpoint {} does not resolve to a known object",
+                        candidate.to_page_title
+                    ),
+                })?;
+        let from_kind = self.relationship_kind_of(&from_page_id).ok_or_else(|| {
+            ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: format!("the endpoint {from_page_id} does not exist"),
+            }
+        })?;
+        let to_kind = self.relationship_kind_of(&to_page_id).ok_or_else(|| {
+            ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: format!("the endpoint {to_page_id} does not exist"),
+            }
+        })?;
+        if from_kind != to_kind {
+            return Err(ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: "a relationship has no controlled vocabulary across endpoint kinds"
+                    .to_string(),
+            });
+        }
+        if let Err(reason) = validate_relation_type(&from_kind, &candidate.relation_type) {
+            return Err(ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: format!(
+                    "the candidate relationship uses a relation type outside its vocabulary: {reason}"
+                ),
+            });
+        }
+        self.store
+            .validate_citations(&candidate.citations)
+            .map_err(|error| ProposalError::CandidateRelationship {
+                candidate_relationship_id: candidate_relationship_id.to_string(),
+                reason: format!("the candidate relationship evidence does not validate: {error}"),
+            })?;
+        let relationship_id = match relationship_id {
+            Some(relationship_id) => relationship_id.to_string(),
+            None => StableId::generate(RELATIONSHIP_ID_PREFIX)?
+                .as_str()
+                .to_string(),
+        };
+        let relationship = RelationshipRecord {
+            api_version: 1,
+            relationship_id: relationship_id.clone(),
+            kind: from_kind.clone(),
+            from_id: from_page_id.clone(),
+            to_id: to_page_id.clone(),
+            relationship_type: candidate.relation_type.clone(),
+            status: "active".to_string(),
+            evidence_assertion_ids: Vec::new(),
+            confidence: candidate.confidence,
+            evidence_chunk_ids: candidate
+                .citations
+                .iter()
+                .map(|citation| citation.chunk_id.clone())
+                .collect(),
+            created_from_candidate_relationship_id: candidate.candidate_relationship_id.clone(),
+            source_id: source.source.source_id.clone(),
+            extraction_id: candidate.extraction_record_id.clone(),
+            created_at: timestamp.to_string(),
+            updated_at: timestamp.to_string(),
+        };
+        let mut new_source = source.clone();
+        if let Some(candidate) = new_source
+            .source
+            .candidate_relationships
+            .iter_mut()
+            .find(|candidate| candidate.candidate_relationship_id == *candidate_relationship_id)
+        {
+            candidate.lifecycle_status = "accepted".to_string();
+            candidate.promoted_relationship_id = Some(relationship_id.clone());
+        }
+        new_source.source.updated_at = timestamp.to_string();
+        let new_source_content = render_source_page(&new_source.source);
+        Ok(ValidatedRelationshipPromotion {
+            source,
+            candidate,
+            from_object_id: from_page_id,
+            from_kind,
+            to_object_id: to_page_id,
+            to_kind,
+            relationship,
+            new_source,
+            new_source_content,
+        })
+    }
+
+    /// Finds one Candidate Relationship and the Source that holds it.
+    fn find_candidate_relationship(
+        &self,
+        candidate_relationship_id: &str,
+    ) -> Result<Option<(SourceManifest, CandidateRelationship)>, ConfigError> {
+        for document in self.list_source_documents()? {
+            let found = document
+                .source
+                .candidate_relationships
+                .iter()
+                .find(|candidate| candidate.candidate_relationship_id == candidate_relationship_id)
+                .cloned();
+            if let Some(candidate) = found {
+                return Ok(Some((document, candidate)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Resolves the relationship kind of one Stable ID inside the Knowledge Base.
+    fn relationship_kind_of(&self, object_id: &str) -> Option<String> {
+        if self
+            .repository
+            .join("wiki")
+            .join(format!("{object_id}.md"))
+            .exists()
+        {
+            return Some("wiki".to_string());
+        }
+        if self
+            .repository
+            .join("sources")
+            .join(format!("{object_id}.md"))
+            .exists()
+        {
+            return Some("source".to_string());
+        }
+        None
+    }
+
     /// Marks a Human Edit Proposal obsolete because a newer direct edit replaced it.
     pub fn obsolete_human_edit(
         &self,
@@ -781,6 +1082,9 @@ impl ProposalService {
         };
         if document.frontmatter.kind == ProposalKind::HumanEdit {
             return self.approve_human_edit(&document, actor).await;
+        }
+        if document.frontmatter.kind == ProposalKind::CandidateRelationshipPromotion {
+            return self.approve_relationship_promotion(&document, actor).await;
         }
         if document.frontmatter.kind != ProposalKind::CandidateAssertionPromotion {
             return Err(ProposalError::Invalid {
@@ -1117,6 +1421,201 @@ impl ProposalService {
             self.store.clone(),
         );
         index.rebuild().map(|_| ()).map_err(ProposalError::Config)
+    }
+
+    /// Applies one Candidate Relationship promotion as one atomic authoritative change.
+    async fn approve_relationship_promotion(
+        &self,
+        document: &ProposalDocument,
+        actor: &str,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let Some(candidate_relationship_id) = document.frontmatter.candidate_id.clone() else {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the proposal does not name a candidate relationship".to_string(),
+                issues: Vec::new(),
+            });
+        };
+        if document.frontmatter.status == ProposalStatus::Rejected {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the proposal was already rejected".to_string(),
+                issues: Vec::new(),
+            });
+        }
+        if document.frontmatter.status == ProposalStatus::Applied {
+            return self.replay_relationship_promotion(document);
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let relationship_id = document.frontmatter.target.object_id.clone();
+        let validation = match self.revalidate_relationship_promotion(
+            &candidate_relationship_id,
+            Some(&relationship_id),
+            &now,
+        ) {
+            Ok(validation) => validation,
+            Err(error) => {
+                self.record_validation_failure(document, &error)?;
+                return Err(error);
+            }
+        };
+        let relationship_file = relationship_path(&self.repository, &relationship_id);
+        if relationship_file.exists() || self.store.get_relationship(&relationship_id)?.is_some() {
+            let error = ProposalError::Invalid {
+                proposal_id: proposal_id.clone(),
+                reason: "the relationship record already exists".to_string(),
+                issues: vec![ValidationIssue::Ambiguous(format!(
+                    "the relationship id {relationship_id} is already in use"
+                ))],
+            };
+            self.record_validation_failure(document, &error)?;
+            return Err(error);
+        }
+
+        let commit_subject = format!(
+            "feat(knowledge): promote the relationship {candidate_relationship_id} to {relationship_id}"
+        );
+        let commit_message =
+            format!("{commit_subject}\n\nproposal_id: {proposal_id}\napproved_by: {actor}");
+        let mut applied = document.clone();
+        applied.frontmatter.status = ProposalStatus::Applied;
+        applied.frontmatter.updated_at = now.clone();
+        applied.frontmatter.approver = Some(actor.to_string());
+        applied.frontmatter.applied_commit_subject = Some(commit_subject.clone());
+        applied.frontmatter.validation_result = Some("passed".to_string());
+        applied.frontmatter.check_results = Vec::new();
+        applied.frontmatter.application = Some(ProposalApplication {
+            result: ApplicationResult::Applied,
+            actor: actor.to_string(),
+            at: now.clone(),
+            base_commit: document.frontmatter.base_commit.clone(),
+            commit_subject: Some(commit_subject.clone()),
+            error: None,
+        });
+        applied.after = render_relationship_after(&validation)?;
+        applied.validation = render_validation("passed", &[], &now);
+        applied.application = render_application(
+            "applied",
+            actor,
+            &now,
+            document.frontmatter.base_commit.as_deref(),
+            Some(&commit_subject),
+            None,
+        );
+
+        let proposal_path = self.proposal_path(&proposal_id);
+        let source_path = source_path(&self.repository, &validation.source.source.source_id);
+        let original_relationship = read_optional(&relationship_file)?;
+        let original_source = read_optional(&source_path)?;
+        let original_proposal = read_optional(&proposal_path)?;
+        let write_result = (|| -> Result<(), ConfigError> {
+            std::fs::create_dir_all(self.repository.join("relationships")).map_err(other_error)?;
+            std::fs::write(
+                &relationship_file,
+                render_relationship(&validation.relationship)?,
+            )
+            .map_err(other_error)?;
+            std::fs::write(&source_path, &validation.new_source_content).map_err(other_error)?;
+            std::fs::write(&proposal_path, render_proposal(&applied)).map_err(other_error)?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            self.restore_files(&[
+                (&relationship_file, original_relationship.as_deref()),
+                (&source_path, original_source.as_deref()),
+                (&proposal_path, original_proposal.as_deref()),
+            ]);
+            return Err(ProposalError::Config(error));
+        }
+
+        let paths = vec![
+            relationship_file.clone(),
+            source_path.clone(),
+            proposal_path.clone(),
+        ];
+        let commit =
+            match git::commit_paths(&self.repository, &self.config, &paths, &commit_message) {
+                Ok(commit) => commit,
+                Err(error) => {
+                    self.restore_files(&[
+                        (&relationship_file, original_relationship.as_deref()),
+                        (&source_path, original_source.as_deref()),
+                        (&proposal_path, original_proposal.as_deref()),
+                    ]);
+                    return Err(self.record_failure(document, actor, &error.to_string()));
+                }
+            };
+
+        if self.fault == Some(ApplyFault::AfterCommitBeforeIndex) {
+            return Err(ProposalError::Config(other_error(format!(
+                "the relationship was committed as {commit} but the derived index update failed; replay the proposal to repair the index"
+            ))));
+        }
+
+        self.store.save_relationship(&validation.relationship)?;
+        self.store.save_source(&validation.new_source.source)?;
+        self.store
+            .upsert_search_document(&crate::knowledge_index::source_search_document(
+                &validation.new_source,
+            ))?;
+        let mut record = proposal_record_from_document(&applied);
+        record.status = ProposalStatus::Applied.as_str().to_string();
+        record.validation_result = Some("passed".to_string());
+        record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
+        record.application_actor = Some(actor.to_string());
+        record.application_at = Some(now);
+        self.store.save_proposal(&record)?;
+        self.store.set_proposal_application(&proposal_id, &commit)?;
+
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit: Some(commit),
+            assertion_id: None,
+            object_id: Some(relationship_id),
+            candidate_id: Some(candidate_relationship_id),
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the candidate relationship became one governed Relationship Record"
+                .to_string(),
+        })
+    }
+
+    /// Repairs the derived index of an already applied relationship promotion.
+    fn replay_relationship_promotion(
+        &self,
+        document: &ProposalDocument,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let relationship_id = document.frontmatter.target.object_id.clone();
+        let commit = self
+            .store
+            .get_proposal(&proposal_id)
+            .ok()
+            .flatten()
+            .and_then(|record| record.application_commit);
+        for relationship in
+            crate::relationships::list_relationship_documents(&self.repository)?.records
+        {
+            if relationship.relationship_id == relationship_id {
+                self.store.save_relationship(&relationship)?;
+            }
+        }
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit,
+            assertion_id: None,
+            object_id: Some(relationship_id),
+            candidate_id: document.frontmatter.candidate_id.clone(),
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the proposal was already applied; the derived index was repaired".to_string(),
+        })
     }
 
     async fn apply(
@@ -1978,6 +2477,18 @@ struct ValidatedPromotion {
     new_source_content: String,
 }
 
+struct ValidatedRelationshipPromotion {
+    source: SourceManifest,
+    candidate: CandidateRelationship,
+    from_object_id: String,
+    from_kind: String,
+    to_object_id: String,
+    to_kind: String,
+    relationship: RelationshipRecord,
+    new_source: SourceManifest,
+    new_source_content: String,
+}
+
 /// Builds the index projection of a proposal record.
 pub fn proposal_record_from_document(document: &ProposalDocument) -> ProposalRecord {
     let frontmatter = &document.frontmatter;
@@ -2168,6 +2679,84 @@ fn render_validation(result: &str, errors: &[String], timestamp: &str) -> String
         }
     }
     validation.trim_end().to_string()
+}
+
+fn render_relationship_evidence(validation: &ValidatedRelationshipPromotion) -> String {
+    let mut evidence = String::new();
+    evidence.push_str(&format!(
+        "- candidate relationship: `{}`\n",
+        validation.candidate.candidate_relationship_id
+    ));
+    evidence.push_str(&format!(
+        "- from: `{}` ({})\n",
+        validation.from_object_id, validation.from_kind
+    ));
+    evidence.push_str(&format!(
+        "- to: `{}` ({})\n",
+        validation.to_object_id, validation.to_kind
+    ));
+    evidence.push_str(&format!(
+        "- relation type: {}\n",
+        validation.candidate.relation_type
+    ));
+    evidence.push_str(&format!(
+        "- confidence: {:.2}\n",
+        validation.candidate.confidence
+    ));
+    evidence.push_str(&format!(
+        "- extraction: {}\n- source: {}\n",
+        validation.candidate.extraction_record_id, validation.source.source.source_id
+    ));
+    for citation in &validation.candidate.citations {
+        evidence.push_str(&format!(
+            "- `{}` in chunk set `{}` (sha256 `{}`)\n",
+            citation.chunk_id, citation.chunk_set_id, citation.content_sha256
+        ));
+    }
+    evidence.trim_end().to_string()
+}
+
+fn render_relationship_before(validation: &ValidatedRelationshipPromotion) -> String {
+    let candidate = &validation.candidate;
+    let mut before = format!(
+        "### candidate {}\n\n- from: `{}` ({})\n- to: `{}` ({})\n- relation type: {}\n- confidence: {:.2}\n- lifecycle: {}\n",
+        candidate.candidate_relationship_id,
+        candidate.from_page_id.clone().unwrap_or_default(),
+        candidate.from_page_title,
+        candidate.to_page_id.clone().unwrap_or_default(),
+        candidate.to_page_title,
+        candidate.relation_type,
+        candidate.confidence,
+        candidate.lifecycle_status
+    );
+    before.push_str("\n### source\n\n");
+    before.push_str(&render_source_page(&validation.source.source));
+    before.trim_end().to_string()
+}
+
+fn render_relationship_after(
+    validation: &ValidatedRelationshipPromotion,
+) -> Result<String, ConfigError> {
+    let mut after = render_relationship_before(validation);
+    after.push_str("\n\n### relationship record\n\n");
+    after.push_str(render_relationship(&validation.relationship)?.trim_end());
+    Ok(after.trim_end().to_string())
+}
+
+fn relationship_validation_hash(relationship: &RelationshipRecord) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(relationship.relationship_id.as_bytes());
+    hasher.update([0]);
+    hasher.update(relationship.from_id.as_bytes());
+    hasher.update([0]);
+    hasher.update(relationship.to_id.as_bytes());
+    hasher.update([0]);
+    hasher.update(relationship.relationship_type.as_bytes());
+    for chunk_id in &relationship.evidence_chunk_ids {
+        hasher.update([0]);
+        hasher.update(chunk_id.as_bytes());
+    }
+    format!("{:x}", hasher.finalize())
 }
 
 fn render_application_pending() -> String {

@@ -183,7 +183,7 @@ fn valid_output(chunks: &[Value]) -> String {
         "candidate_relationships": [{
             "from_page_title": "Example Evidence",
             "to_page_title": "Related Topic",
-            "relation_type": "related",
+            "relation_type": "related_to",
             "confidence": 0.7,
             "citations": [relationship_citation]
         }],
@@ -280,7 +280,10 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
             .candidate_relationship_id
             .starts_with("crel_")
     );
-    assert_eq!(source.candidate_relationships[0].relation_type, "related");
+    assert_eq!(
+        source.candidate_relationships[0].relation_type,
+        "related_to"
+    );
     assert_eq!(
         source.candidate_relationships[0].to_page_title,
         "Related Topic"
@@ -333,7 +336,7 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
         .join(&source.source_id)
         .join(format!("{}.yaml", record.extraction_id));
     let extraction_yaml = std::fs::read_to_string(extraction_path).unwrap();
-    assert!(extraction_yaml.contains("prompt_template_id: source-extraction-v1"));
+    assert!(extraction_yaml.contains("prompt_template_id: source-extraction-v2"));
     assert!(extraction_yaml.contains("prompt_tokens: 21"));
     assert!(!extraction_yaml.contains("First evidence."));
     let status = std::process::Command::new("git")
@@ -361,8 +364,8 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
 fn assert_extraction_record(record: &ExtractionRecord) {
     assert!(record.extraction_id.starts_with("ext_"));
     assert!(record.source_id.is_some());
-    assert_eq!(record.prompt_template_id, "source-extraction-v1");
-    assert_eq!(record.prompt_schema_version, "source-extraction-schema-v1");
+    assert_eq!(record.prompt_template_id, "source-extraction-v2");
+    assert_eq!(record.prompt_schema_version, "source-extraction-schema-v2");
     assert_eq!(record.input_chunks.len(), 2);
     assert_eq!(record.output_sha256.as_deref().map(str::len), Some(64));
     assert!(record.completed_at.is_some());
@@ -544,7 +547,7 @@ fn candidates_may_share_one_evidence_reference() {
         "candidate_relationships": [{
             "from_page_title": "Example Evidence",
             "to_page_title": "Related Topic",
-            "relation_type": "related",
+            "relation_type": "related_to",
             "confidence": 0.7,
             "citations": [citation]
         }],
