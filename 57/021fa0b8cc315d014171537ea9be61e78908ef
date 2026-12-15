@@ -1,0 +1,203 @@
+crates/core/src/knowledge_index.rs
+  s_3564afdd08eb7f::t_06e89700928ca6 82,154,160-162,178-201
+  s_3564afdd08eb7f::t_16f90b655fe3c2 8,18-48
+  s_3564afdd08eb7f::t_88f49ec27503ab 163-177
+  s_3564afdd08eb7f::t_60c5461e8fabad 49
+  s_3564afdd08eb7f::t_ccbf192749e551 202
+crates/core/src/reading.rs
+  s_3564afdd08eb7f::t_fb4e4383051c5a 348-377
+  s_3564afdd08eb7f::t_a434e2d057e7d8 130-146
+crates/server/tests/graph_api.rs
+  s_3564afdd08eb7f::t_497e76e2390a62 288-290
+  s_3564afdd08eb7f::t_0bd492ad8c9f2e 1-287,291-346
+crates/core/tests/extraction.rs
+  s_3564afdd08eb7f::t_64a1f3666cb89f 186,339,367-368,550
+  s_3564afdd08eb7f::t_eb61fea2c2ed87 283-286
+frontend/dist/index.html
+  s_3564afdd08eb7f::t_67cded047ce18f 7
+frontend/src/graph.test.tsx
+  s_3564afdd08eb7f::t_f5843e38e2b5b3 80,121,150,155
+  s_3564afdd08eb7f::t_383d8a92bc1bf3 149,151-152
+  s_3564afdd08eb7f::t_9bcc087bde4bea 1-79,81-120,122-148,153-154,156-161
+frontend/dist/assets/index-BssabOL0.js
+  s_3564afdd08eb7f::t_67cded047ce18f 1-9
+crates/server/src/lib.rs
+  s_3564afdd08eb7f::t_e08c14074ad8f1 692-699,702-707,710-717,725-731,735
+  s_3564afdd08eb7f::t_04175fe19dd923 85-101
+  s_3564afdd08eb7f::t_46ecdc725382a7 30,181
+  s_3564afdd08eb7f::t_eb61fea2c2ed87 700-701,708-709
+  s_3564afdd08eb7f::t_f77fcf05f424ed 12-15
+  s_3564afdd08eb7f::t_7bb957cc37355c 604-687
+  s_3564afdd08eb7f::t_0d7981a6130d86 61-62
+  s_3564afdd08eb7f::t_1899aec9f22ebd 227-232
+crates/core/src/relationship_index.rs
+  s_3564afdd08eb7f::t_cf1552bacb2311 1-114
+frontend/src/App.tsx
+  s_3564afdd08eb7f::t_5355b73fa049f2 1126-1128,1177
+  s_3564afdd08eb7f::t_473b573f467f4a 72-73
+  s_3564afdd08eb7f::t_29d69b72b93c6d 1139
+  s_3564afdd08eb7f::t_d4f57b977132bf 597-598
+  s_3564afdd08eb7f::t_ab059a6806da55 380-451
+  s_3564afdd08eb7f::t_ec06d1f97275ff 1144-1176,1178-1180
+  s_3564afdd08eb7f::t_939817046c049e 1103-1125,1129-1138,1140-1143
+  s_3564afdd08eb7f::t_405db21bf1ce05 351-379
+  s_3564afdd08eb7f::t_f68705b10747d9 74-121
+  s_3564afdd08eb7f::t_8251ce0acca8bc 484-485,595-596,599-618,721-736
+  s_3564afdd08eb7f::t_a94df76acdc786 122
+crates/core/src/proposals.rs
+  s_3564afdd08eb7f::t_834c5586271c46 40-42
+  s_3564afdd08eb7f::t_a6c6ce18f36b79 978,983-985
+  s_3564afdd08eb7f::t_7abd3d27fb7eba 784
+  s_3564afdd08eb7f::t_4078d171fde4cf 828-866,883-889,897-977,979-982,986-1011
+  s_3564afdd08eb7f::t_27d7ea20aa28e1 1082-1084
+  s_3564afdd08eb7f::t_1f519976ba39f4 1422-1475,1478-1610,1612-1614
+  s_3564afdd08eb7f::t_93d288aada7b92 322-329
+  s_3564afdd08eb7f::t_7994a1aafffec4 15-18,22,24-25
+  s_3564afdd08eb7f::t_983d9c6cc6bb0a 2474-2485
+  s_3564afdd08eb7f::t_7c6ddab4e0b174 733-737,739,742-746,749-783,785-827
+  s_3564afdd08eb7f::t_eb61fea2c2ed87 23,738,740-741,747-748,867-882,890-896,1476-1477,1611,2695-2698,2731-2733
+  s_3564afdd08eb7f::t_1b40578cc879d5 2678-2694,2699-2730,2734-2755
+crates/core/src/relationships.rs
+  s_3564afdd08eb7f::t_eb61fea2c2ed87 29-30,173-175,183-186,395-397
+  s_3564afdd08eb7f::t_170e8635d52530 274-275
+  s_3564afdd08eb7f::t_6995df8bb6cb7c 1-28,31-34,48-153
+  s_3564afdd08eb7f::t_e4896b7b83ebb8 154-172,176-182,187-229
+  s_3564afdd08eb7f::t_7ee98389fbb430 35-47
+  s_3564afdd08eb7f::t_eede7d46f4e8a0 230-273,276-394,398-431
+crates/core/src/lib.rs
+  s_3564afdd08eb7f::t_eb61fea2c2ed87 47-48,58-59
+  s_3564afdd08eb7f::t_c1d0468658d37e 13-14,53-57
+  s_3564afdd08eb7f::t_2bbc2ba60e2f14 46,51-52
+crates/server/src/main.rs
+  s_3564afdd08eb7f::t_debcf60078f2c5 230-231
+docs/adr/0033-governed-relationship-records-and-bounded-graph.md
+  s_3564afdd08eb7f::t_c026799d2c1263 1-49
+crates/core/src/extraction.rs
+  s_3564afdd08eb7f::t_4fdc9baa12515e 21-22,27
+  s_3564afdd08eb7f::t_f540bf54353093 1200-1201
+  s_3564afdd08eb7f::t_c4861baa74e7a5 159-161
+  s_3564afdd08eb7f::t_24542e50c22cc8 855
+  s_3564afdd08eb7f::t_eb61fea2c2ed87 1348-1351
+  s_3564afdd08eb7f::t_7d6802e7472bb7 1313,1344-1347,1352-1361
+  s_3564afdd08eb7f::t_8fdb192ea2eebf 1362-1363
+crates/core/src/runtime.rs
+  s_3564afdd08eb7f::t_e3176c3cdeee0c 15
+  s_3564afdd08eb7f::t_eec143970941ea 254-255,260,308-309,314,323-324,328,337-338,341-351
+  s_3564afdd08eb7f::t_190b4c83c8605d 149-170
+crates/core/tests/relationships.rs
+  s_3564afdd08eb7f::t_e8410e2ea95374 54
+  s_3564afdd08eb7f::t_f32c0011cd4927 270-271,315
+  s_3564afdd08eb7f::t_e8c98711bf78c8 784
+  s_3564afdd08eb7f::t_742d6963c6e277 449-451,458-468,473-510,515-527
+  s_3564afdd08eb7f::t_65b60b9ed2c286 2-3,201
+  s_3564afdd08eb7f::t_c2745401856bd4 239,333,353,710,750
+  s_3564afdd08eb7f::t_0e0de9fd7e2f5d 356-357,361-362,721,726-727
+  s_3564afdd08eb7f::t_2c7e5ff75fe463 235-238,240-248,253-266,268-269,272-274,283-287,291-314,316-332,334-352,354-355,358-360,363-388,393-426,431-448,528-549,554-616,621-649,654-683,688-709,711-720,722-725,728-737,739-749,751-783,785-801,806-829,834-842
+  s_3564afdd08eb7f::t_c5b9ad867a955b 275-282
+  s_3564afdd08eb7f::t_0c15f835b3c40e 1,4-53,55-98,114-154,156-162,164-191,193,195-200,202-234
+  s_3564afdd08eb7f::t_eb61fea2c2ed87 192,249-252,267,288-290,389-392,427-430,452-457,469-472,511-514,550-553,617-620,650-653,684-687,738,802-805,830-833
+  s_3564afdd08eb7f::t_cff122ffde9383 155,163,194
+  s_3564afdd08eb7f::t_d89acd3db69824 99-113
+crates/server/assets/openapi.json
+  s_3564afdd08eb7f::t_3e4456a1f58974 482-550
+GLOSSARY.md
+  s_3564afdd08eb7f::t_352955e73f0b7f 202-205
+crates/server/tests/source_api.rs
+  s_3564afdd08eb7f::t_19c268eee1191c 52,220
+frontend/src/status.test.tsx
+  s_3564afdd08eb7f::t_b0f1c487361ffc 132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "57021fa0b8cc315d014171537ea9be61e78908ef",
+  "prompts": {},
+  "sessions": {
+    "s_3564afdd08eb7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27811-33d5-7181-b2c2-d6fd37178509",
+        "model": "minimax-cn/MiniMax-M3.1-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_04175fe19dd923": 12,
+    "t_06e89700928ca6": 12,
+    "t_0bd492ad8c9f2e": 12,
+    "t_0c15f835b3c40e": 12,
+    "t_0d7981a6130d86": 12,
+    "t_0d88f8a60bbded": 12,
+    "t_0e0de9fd7e2f5d": 12,
+    "t_12c0b00505e6f9": 12,
+    "t_16f90b655fe3c2": 12,
+    "t_170e8635d52530": 12,
+    "t_1899aec9f22ebd": 12,
+    "t_190b4c83c8605d": 12,
+    "t_19c268eee1191c": 12,
+    "t_1b40578cc879d5": 12,
+    "t_1f519976ba39f4": 12,
+    "t_24542e50c22cc8": 12,
+    "t_27d7ea20aa28e1": 12,
+    "t_29d69b72b93c6d": 12,
+    "t_2bbc2ba60e2f14": 12,
+    "t_2c7e5ff75fe463": 12,
+    "t_352955e73f0b7f": 12,
+    "t_383d8a92bc1bf3": 12,
+    "t_3e4456a1f58974": 12,
+    "t_405db21bf1ce05": 12,
+    "t_4078d171fde4cf": 12,
+    "t_46ecdc725382a7": 12,
+    "t_473b573f467f4a": 12,
+    "t_497e76e2390a62": 12,
+    "t_4fdc9baa12515e": 12,
+    "t_5355b73fa049f2": 12,
+    "t_64a1f3666cb89f": 12,
+    "t_65b60b9ed2c286": 12,
+    "t_67cded047ce18f": 12,
+    "t_6995df8bb6cb7c": 12,
+    "t_742d6963c6e277": 12,
+    "t_7994a1aafffec4": 12,
+    "t_7abd3d27fb7eba": 12,
+    "t_7bb957cc37355c": 12,
+    "t_7c6ddab4e0b174": 12,
+    "t_7d6802e7472bb7": 12,
+    "t_7ee98389fbb430": 12,
+    "t_8251ce0acca8bc": 12,
+    "t_834c5586271c46": 12,
+    "t_88f49ec27503ab": 12,
+    "t_939817046c049e": 12,
+    "t_93d288aada7b92": 12,
+    "t_983d9c6cc6bb0a": 12,
+    "t_9bcc087bde4bea": 12,
+    "t_a434e2d057e7d8": 12,
+    "t_a6c6ce18f36b79": 12,
+    "t_ab059a6806da55": 12,
+    "t_c026799d2c1263": 12,
+    "t_c1d0468658d37e": 12,
+    "t_c2745401856bd4": 12,
+    "t_c4861baa74e7a5": 12,
+    "t_c5b9ad867a955b": 12,
+    "t_cf1552bacb2311": 12,
+    "t_cff122ffde9383": 12,
+    "t_d4f57b977132bf": 12,
+    "t_d89acd3db69824": 12,
+    "t_debcf60078f2c5": 12,
+    "t_e08c14074ad8f1": 12,
+    "t_e3176c3cdeee0c": 12,
+    "t_e4896b7b83ebb8": 12,
+    "t_e8410e2ea95374": 12,
+    "t_e8c98711bf78c8": 12,
+    "t_eb61fea2c2ed87": 12,
+    "t_ec06d1f97275ff": 12,
+    "t_eec143970941ea": 12,
+    "t_eede7d46f4e8a0": 12,
+    "t_f32c0011cd4927": 12,
+    "t_f540bf54353093": 12,
+    "t_f5843e38e2b5b3": 12,
+    "t_f68705b10747d9": 12,
+    "t_f77fcf05f424ed": 12,
+    "t_fb4e4383051c5a": 12
+  }
+}
