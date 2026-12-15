@@ -82,6 +82,13 @@ pub(crate) fn other_error(error: impl std::fmt::Display) -> ConfigError {
     ConfigError::Other(anyhow::anyhow!(error.to_string()))
 }
 
+/// Returns the repository-relative path of a file inside the Knowledge Base.
+pub fn relative_path(repository: &Path, path: &Path) -> String {
+    path.strip_prefix(repository)
+        .map(|stripped| stripped.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+}
+
 pub fn api_token_path(runtime_home: &Path) -> PathBuf {
     runtime_home.join("api-token")
 }

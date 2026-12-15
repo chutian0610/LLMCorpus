@@ -104,6 +104,28 @@ pub fn wiki_page_path(repository: &Path, page_id: &str) -> PathBuf {
     repository.join("wiki").join(format!("{page_id}.md"))
 }
 
+/// Lists every Wiki Page of the Knowledge Base in a stable order.
+pub fn list_wiki_documents(repository: &Path) -> Result<Vec<WikiPageDocument>, ConfigError> {
+    let directory = repository.join("wiki");
+    if !directory.exists() {
+        return Ok(Vec::new());
+    }
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(&directory).map_err(other_error)? {
+        let path = entry.map_err(other_error)?.path();
+        if path.extension().is_some_and(|extension| extension == "md") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    let mut documents = Vec::new();
+    for path in paths {
+        let content = std::fs::read_to_string(&path).map_err(other_error)?;
+        documents.push(parse_wiki_page(&content)?);
+    }
+    Ok(documents)
+}
+
 pub fn parse_wiki_page(content: &str) -> Result<WikiPageDocument, ConfigError> {
     let (frontmatter_text, body) = split_frontmatter(content)?;
     let frontmatter: WikiPageFrontmatter =

@@ -5,6 +5,7 @@ use crate::{
     config::Sensitivity,
     repo::{ConfigError, other_error},
     runtime::RuntimeStore,
+    wiki::WikiPageDocument,
 };
 
 /// The lifecycle statuses that local search returns when the request does not narrow them.
@@ -72,7 +73,6 @@ pub struct SearchHit {
     pub assertion_id: Option<String>,
     pub page_id: Option<String>,
     pub title: String,
-    pub text: String,
     pub snippet: String,
     pub score: f64,
     pub lifecycle_status: String,
@@ -100,20 +100,66 @@ pub struct SearchResults {
     pub groups: Vec<SearchGroup>,
 }
 
-/// The sensitivity levels that a request may return, ordered from least to most sensitive.
-pub fn searchable_levels(max_sensitivity: Sensitivity) -> Vec<&'static str> {
-    let mut levels = Vec::new();
-    for sensitivity in [
+/// The sensitivity classes a request may return, from the requested class to the least sensitive.
+///
+/// The classes are ordered `local-only`, `private`, `public`, where `local-only` is the most
+/// sensitive one. A request for `public` therefore returns only public content, and a request
+/// for `local-only` returns everything.
+pub fn searchable_levels(requested: Sensitivity) -> Vec<&'static str> {
+    let rank = requested.rank();
+    [
         Sensitivity::LocalOnly,
         Sensitivity::Private,
         Sensitivity::Public,
-    ] {
-        levels.push(sensitivity.as_str());
-        if sensitivity == max_sensitivity {
-            break;
-        }
+    ]
+    .into_iter()
+    .filter(|sensitivity| sensitivity.rank() >= rank)
+    .map(|sensitivity| sensitivity.as_str())
+    .collect()
+}
+
+/// Builds the search documents of one Wiki Page and of the Assertions it holds.
+pub fn page_search_documents(document: &WikiPageDocument) -> Vec<SearchDocument> {
+    let mut documents = vec![SearchDocument {
+        object_id: document.frontmatter.page_id.clone(),
+        object_type: "wiki_page".to_string(),
+        title: document.frontmatter.title.clone(),
+        body: document.summary.clone(),
+        sensitivity: document.frontmatter.sensitivity,
+        lifecycle_status: document.frontmatter.status.clone(),
+        page_id: Some(document.frontmatter.page_id.clone()),
+        source_id: None,
+        area_id: document.frontmatter.primary_area.clone(),
+        topics: document.frontmatter.topics.clone(),
+        evidence_chunk_ids: Vec::new(),
+        updated_at: document.frontmatter.updated_at.clone(),
+    }];
+    for assertion in &document.assertions {
+        documents.push(SearchDocument {
+            object_id: assertion.assertion_id.clone(),
+            object_type: "assertion".to_string(),
+            title: assertion.label.clone(),
+            body: assertion.text.clone(),
+            sensitivity: document.frontmatter.sensitivity,
+            lifecycle_status: effective_lifecycle(&assertion.status, &document.frontmatter.status),
+            page_id: Some(document.frontmatter.page_id.clone()),
+            source_id: assertion.source_id.clone(),
+            area_id: document.frontmatter.primary_area.clone(),
+            topics: document.frontmatter.topics.clone(),
+            evidence_chunk_ids: assertion.evidence_chunk_ids.clone(),
+            updated_at: document.frontmatter.updated_at.clone(),
+        });
     }
-    levels
+    documents
+}
+
+/// An Assertion is only searchable when both it and its Canonical Wiki Page are.
+pub fn effective_lifecycle(assertion_status: &str, page_status: &str) -> String {
+    if assertion_status == "active" {
+        page_status.to_string()
+    } else {
+        assertion_status.to_string()
+    }
 }
 
 /// Turns a user query into an FTS5 match expression that cannot reach outside the index.
@@ -135,6 +181,8 @@ pub struct SearchFilters {
     pub statuses: Vec<String>,
     pub types: Vec<String>,
     pub area_id: Option<String>,
+    pub topic: Option<String>,
+    topic_pattern: Option<String>,
 }
 
 impl SearchFilters {
@@ -164,6 +212,8 @@ impl SearchFilters {
             statuses,
             types,
             area_id: query.area_id.clone(),
+            topic_pattern: query.topic.as_ref().map(|topic| format!("%\"{topic}\"%")),
+            topic: query.topic.clone(),
         }
     }
 
@@ -182,8 +232,13 @@ impl SearchFilters {
         } else {
             ""
         };
+        let topic_clause = if self.topic.is_some() {
+            " AND d.topics_json LIKE ?"
+        } else {
+            ""
+        };
         format!(
-            "d.sensitivity IN ({levels_marks}) AND d.lifecycle_status IN ({statuses_marks}) AND d.object_type IN ({types_marks}){area_clause}"
+            "d.sensitivity IN ({levels_marks}) AND d.lifecycle_status IN ({statuses_marks}) AND d.object_type IN ({types_marks}){area_clause}{topic_clause}"
         )
     }
 
@@ -201,6 +256,9 @@ impl SearchFilters {
         if let Some(area_id) = &self.area_id {
             arguments.push(area_id);
         }
+        if let Some(pattern) = &self.topic_pattern {
+            arguments.push(pattern);
+        }
         arguments
     }
 }
@@ -208,28 +266,34 @@ impl SearchFilters {
 impl RuntimeStore {
     /// Adds or replaces one document in the local search index.
     pub fn upsert_search_document(&self, document: &SearchDocument) -> Result<(), ConfigError> {
+        self.upsert_search_documents(std::slice::from_ref(document))
+    }
+
+    /// Adds or replaces several documents in one transaction.
+    pub fn upsert_search_documents(&self, documents: &[SearchDocument]) -> Result<(), ConfigError> {
         let mut connection = self.connection.lock().map_err(|_| lock_error())?;
         let transaction = connection.transaction().map_err(other_error)?;
-        transaction
-            .execute(
-                "DELETE FROM search_fts WHERE object_id = ?1",
-                [&document.object_id],
-            )
-            .map_err(other_error)?;
-        transaction
-            .execute(
-                "INSERT INTO search_fts (object_id, object_type, title, body) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![
-                    document.object_id,
-                    document.object_type,
-                    document.title,
-                    document.body
-                ],
-            )
-            .map_err(other_error)?;
-        transaction
-            .execute(
-                "INSERT INTO search_documents (object_id, object_type, title, sensitivity, lifecycle_status, page_id, source_id, area_id, topics_json, evidence_chunk_ids_json, updated_at)
+        for document in documents {
+            transaction
+                .execute(
+                    "DELETE FROM search_fts WHERE object_id = ?1",
+                    [&document.object_id],
+                )
+                .map_err(other_error)?;
+            transaction
+                .execute(
+                    "INSERT INTO search_fts (object_id, object_type, title, body) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![
+                        document.object_id,
+                        document.object_type,
+                        document.title,
+                        document.body
+                    ],
+                )
+                .map_err(other_error)?;
+            transaction
+                .execute(
+                    "INSERT INTO search_documents (object_id, object_type, title, sensitivity, lifecycle_status, page_id, source_id, area_id, topics_json, evidence_chunk_ids_json, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT(object_id) DO UPDATE SET
                    object_type = excluded.object_type,
@@ -242,21 +306,22 @@ impl RuntimeStore {
                    topics_json = excluded.topics_json,
                    evidence_chunk_ids_json = excluded.evidence_chunk_ids_json,
                    updated_at = excluded.updated_at",
-                rusqlite::params![
-                    document.object_id,
-                    document.object_type,
-                    document.title,
-                    document.sensitivity.as_str(),
-                    document.lifecycle_status,
-                    document.page_id,
-                    document.source_id,
-                    document.area_id,
-                    serde_json::to_string(&document.topics).map_err(other_error)?,
-                    serde_json::to_string(&document.evidence_chunk_ids).map_err(other_error)?,
-                    document.updated_at
-                ],
-            )
-            .map_err(other_error)?;
+                    rusqlite::params![
+                        document.object_id,
+                        document.object_type,
+                        document.title,
+                        document.sensitivity.as_str(),
+                        document.lifecycle_status,
+                        document.page_id,
+                        document.source_id,
+                        document.area_id,
+                        serde_json::to_string(&document.topics).map_err(other_error)?,
+                        serde_json::to_string(&document.evidence_chunk_ids).map_err(other_error)?,
+                        document.updated_at
+                    ],
+                )
+                .map_err(other_error)?;
+        }
         transaction.commit().map_err(other_error)
     }
 
@@ -371,7 +436,6 @@ impl RuntimeStore {
                         assertion_id: None,
                         page_id: row.get(5)?,
                         title: row.get(2)?,
-                        text: String::new(),
                         snippet: row.get(9)?,
                         score: row.get(10)?,
                         lifecycle_status: row.get(4)?,
@@ -441,16 +505,6 @@ impl RuntimeStore {
                 hits: vec![hit],
             });
         }
-        if let Some(topic) = &query.topic {
-            groups.retain(|group| {
-                group.hits.iter().any(|hit| {
-                    self.get_search_document(&hit.object_id)
-                        .ok()
-                        .flatten()
-                        .is_some_and(|document| document.topics.iter().any(|value| value == topic))
-                })
-            });
-        }
         SearchResults {
             query: query.query.clone(),
             total,
@@ -461,11 +515,7 @@ impl RuntimeStore {
 }
 
 fn parse_sensitivity(value: &str) -> Sensitivity {
-    match value {
-        "public" => Sensitivity::Public,
-        "private" => Sensitivity::Private,
-        _ => Sensitivity::LocalOnly,
-    }
+    Sensitivity::parse(value).unwrap_or(Sensitivity::LocalOnly)
 }
 
 fn lock_error() -> ConfigError {

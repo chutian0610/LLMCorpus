@@ -1,15 +1,17 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 
 use crate::{
+    chunks::content_hash,
     config::Sensitivity,
+    markdown::split_frontmatter,
     proposals::{AssertionRecord, CandidateRecord, ObjectRecord},
     reading::source_documents,
-    repo::{ConfigError, other_error},
+    repo::{ConfigError, other_error, relative_path},
     runtime::RuntimeStore,
-    search::SearchDocument,
-    wiki::{WikiPageDocument, parse_wiki_page},
+    search::{SearchDocument, page_search_documents},
+    wiki::{WikiPageDocument, list_wiki_documents},
 };
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -79,7 +81,7 @@ impl KnowledgeIndex {
                 object_type: "source_page".to_string(),
                 title: title.clone(),
                 body,
-                sensitivity: Sensitivity::LocalOnly,
+                sensitivity: manifest.source.sensitivity,
                 lifecycle_status: manifest.source.lifecycle_status.clone(),
                 page_id: None,
                 source_id: Some(manifest.source.source_id.clone()),
@@ -105,26 +107,8 @@ impl KnowledgeIndex {
                 content_hash: content_hash(markdown.as_bytes()),
             })?;
             report.wiki_page_count += 1;
-            let assertion_texts = document
-                .assertions
-                .iter()
-                .map(|assertion| assertion.text.clone())
-                .collect::<Vec<_>>()
-                .join("\n");
-            self.store.upsert_search_document(&SearchDocument {
-                object_id: page_id.clone(),
-                object_type: "wiki_page".to_string(),
-                title: document.frontmatter.title.clone(),
-                body: format!("{}\n{}", document.summary, assertion_texts),
-                sensitivity: document.frontmatter.sensitivity,
-                lifecycle_status: document.frontmatter.status.clone(),
-                page_id: Some(page_id.clone()),
-                source_id: None,
-                area_id: document.frontmatter.primary_area.clone(),
-                topics: document.frontmatter.topics.clone(),
-                evidence_chunk_ids: Vec::new(),
-                updated_at: document.frontmatter.updated_at.clone(),
-            })?;
+            let search_documents = page_search_documents(&document);
+            self.store.upsert_search_documents(&search_documents)?;
             for assertion in &document.assertions {
                 let candidate = assertion
                     .candidate_id
@@ -166,30 +150,48 @@ impl KnowledgeIndex {
                     updated_at: document.frontmatter.updated_at.clone(),
                     content_hash: content_hash(assertion.text.as_bytes()),
                 })?;
-                self.store.upsert_search_document(&SearchDocument {
-                    object_id: assertion.assertion_id.clone(),
-                    object_type: "assertion".to_string(),
-                    title: assertion.label.clone(),
-                    body: assertion.text.clone(),
-                    sensitivity: document.frontmatter.sensitivity,
-                    lifecycle_status: effective_status(
-                        &assertion.status,
-                        &document.frontmatter.status,
-                    ),
-                    page_id: Some(page_id.clone()),
-                    source_id: assertion.source_id.clone(),
-                    area_id: document.frontmatter.primary_area.clone(),
-                    topics: document.frontmatter.topics.clone(),
-                    evidence_chunk_ids,
-                    updated_at: document.frontmatter.updated_at.clone(),
-                })?;
+
                 report.assertion_count += 1;
             }
         }
 
         self.index_area_and_dispute_pages()?;
+        self.reconcile_proposals()?;
         report.search_document_count = self.store.search_document_count()?;
         Ok(report)
+    }
+
+    /// Rebuilds the proposal projection from the authoritative proposal records.
+    ///
+    /// The applied commit id stays in the index because a commit cannot contain its own id.
+    fn reconcile_proposals(&self) -> Result<(), ConfigError> {
+        let directory = self.repository.join("proposals");
+        if !directory.exists() {
+            return Ok(());
+        }
+        let mut paths = Vec::new();
+        for entry in std::fs::read_dir(&directory).map_err(other_error)? {
+            let path = entry.map_err(other_error)?.path();
+            if path.extension().is_some_and(|extension| extension == "md") {
+                paths.push(path);
+            }
+        }
+        paths.sort();
+        for path in paths {
+            let content = std::fs::read_to_string(&path).map_err(other_error)?;
+            let document = crate::proposals::parse_proposal(&content)?;
+            let mut record = crate::proposals::proposal_record_from_document(&document);
+            record.validation_result = document.frontmatter.validation_result.clone();
+            record.validation_errors = document
+                .frontmatter
+                .check_results
+                .iter()
+                .filter(|result| *result != "passed")
+                .cloned()
+                .collect();
+            self.store.save_proposal(&record)?;
+        }
+        Ok(())
     }
 
     fn index_area_and_dispute_pages(&self) -> Result<(), ConfigError> {
@@ -211,7 +213,7 @@ impl KnowledgeIndex {
             paths.sort();
             for file in paths {
                 let markdown = std::fs::read_to_string(&file).map_err(other_error)?;
-                let Some((frontmatter, body)) = split_frontmatter(&markdown) else {
+                let Ok((frontmatter, body)) = split_frontmatter(&markdown) else {
                     continue;
                 };
                 let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(frontmatter) else {
@@ -231,6 +233,11 @@ impl KnowledgeIndex {
                     .and_then(|value| value.as_str())
                     .unwrap_or("active")
                     .to_string();
+                let sensitivity = value
+                    .get("sensitivity")
+                    .and_then(|value| value.as_str())
+                    .and_then(Sensitivity::parse)
+                    .unwrap_or(Sensitivity::LocalOnly);
                 let updated_at = value
                     .get("updated_at")
                     .and_then(|value| value.as_str())
@@ -242,7 +249,7 @@ impl KnowledgeIndex {
                     file_path: relative_path(&self.repository, &file),
                     title: title.clone(),
                     status: status.clone(),
-                    sensitivity: None,
+                    sensitivity: Some(sensitivity),
                     updated_at: updated_at.clone(),
                     content_hash: content_hash(markdown.as_bytes()),
                 })?;
@@ -251,7 +258,7 @@ impl KnowledgeIndex {
                     object_type: object_type.to_string(),
                     title,
                     body: body.trim().to_string(),
-                    sensitivity: Sensitivity::LocalOnly,
+                    sensitivity,
                     lifecycle_status: status,
                     page_id: None,
                     source_id: None,
@@ -266,52 +273,6 @@ impl KnowledgeIndex {
     }
 
     fn wiki_documents(&self) -> Result<Vec<WikiPageDocument>, ConfigError> {
-        let directory = self.repository.join("wiki");
-        if !directory.exists() {
-            return Ok(Vec::new());
-        }
-        let mut paths = Vec::new();
-        for entry in std::fs::read_dir(&directory).map_err(other_error)? {
-            let path = entry.map_err(other_error)?.path();
-            if path.extension().is_some_and(|extension| extension == "md") {
-                paths.push(path);
-            }
-        }
-        paths.sort();
-        let mut documents = Vec::new();
-        for path in paths {
-            let content = std::fs::read_to_string(&path).map_err(other_error)?;
-            documents.push(parse_wiki_page(&content)?);
-        }
-        Ok(documents)
+        list_wiki_documents(&self.repository)
     }
-}
-
-/// An Assertion is only searchable when both it and its Canonical Wiki Page are.
-fn effective_status(assertion_status: &str, page_status: &str) -> String {
-    if assertion_status == "active" {
-        page_status.to_string()
-    } else {
-        assertion_status.to_string()
-    }
-}
-
-fn split_frontmatter(content: &str) -> Option<(&str, &str)> {
-    let content = content.trim_start();
-    let rest = content.strip_prefix("---\n")?;
-    let end = rest.find("\n---")?;
-    Some((&rest[..end], rest[end + 4..].trim_start_matches('\n')))
-}
-
-fn relative_path(repository: &Path, path: &Path) -> String {
-    path.strip_prefix(repository)
-        .map(|stripped| stripped.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
-}
-
-fn content_hash(content: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(content);
-    format!("{:x}", hasher.finalize())
 }

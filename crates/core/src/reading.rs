@@ -6,9 +6,9 @@ use crate::{
     chunks::ChunkRecord,
     config::Sensitivity,
     extraction::{SourceManifest, parse_source_manifest},
-    repo::{ConfigError, other_error},
+    repo::{ConfigError, other_error, relative_path},
     runtime::RuntimeStore,
-    wiki::{WikiPageDocument, parse_wiki_page},
+    wiki::{WikiPageDocument, list_wiki_documents, parse_wiki_page},
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,6 +98,7 @@ pub struct SourceView {
     pub file_path: String,
     pub markdown: String,
     pub candidate_assertions: Vec<CandidateAssertionView>,
+    pub candidate_relationships: Vec<CandidateRelationshipView>,
     pub related_pages: Vec<SourceLink>,
     pub chunks: Vec<ChunkSummary>,
     pub updated_at: String,
@@ -111,6 +112,18 @@ pub struct CandidateAssertionView {
     pub classification: String,
     pub lifecycle_status: String,
     pub promoted_assertion_id: Option<String>,
+    pub citations: Vec<CitationAnchor>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CandidateRelationshipView {
+    pub candidate_relationship_id: String,
+    pub from_page_id: Option<String>,
+    pub to_page_id: Option<String>,
+    pub from_page_title: String,
+    pub to_page_title: String,
+    pub relation_type: String,
+    pub confidence: f64,
     pub citations: Vec<CitationAnchor>,
 }
 
@@ -258,6 +271,24 @@ impl ReadingService {
                     .collect(),
             });
         }
+        let candidate_relationships = source
+            .candidate_relationships
+            .iter()
+            .map(|candidate| CandidateRelationshipView {
+                candidate_relationship_id: candidate.candidate_relationship_id.clone(),
+                from_page_id: candidate.from_page_id.clone(),
+                to_page_id: candidate.to_page_id.clone(),
+                from_page_title: candidate.from_page_title.clone(),
+                to_page_title: candidate.to_page_title.clone(),
+                relation_type: candidate.relation_type.clone(),
+                confidence: candidate.confidence,
+                citations: candidate
+                    .citations
+                    .iter()
+                    .map(|citation| self.citation_anchor(&citation.chunk_id))
+                    .collect(),
+            })
+            .collect();
         let chunks = self
             .store
             .chunks_for_set(&source.chunk_set_id)?
@@ -290,6 +321,7 @@ impl ReadingService {
             file_path: relative_path(&self.repository, &path),
             markdown,
             candidate_assertions,
+            candidate_relationships,
             related_pages: Vec::new(),
             chunks,
             updated_at: source.updated_at.clone(),
@@ -303,85 +335,80 @@ impl ReadingService {
             .as_ref()
             .map(|object| object.object_type.clone())
             .unwrap_or_else(|| object_type_from_id(object_id));
-        let page = self.page(object_id)?.map(|view| ObjectView {
-            object_id: object_id.to_string(),
-            object_type: "wiki_page".to_string(),
-            title: view.title.clone(),
-            status: view.status.clone(),
-            sensitivity: Some(view.sensitivity),
-            file_path: view.file_path.clone(),
-            updated_at: view.updated_at.clone(),
-            content_hash: String::new(),
-            page: Some(view),
-            source: None,
-            assertion: None,
-            chunk: None,
-        });
-        let source = self.source(object_id)?.map(|view| ObjectView {
-            object_id: object_id.to_string(),
-            object_type: "source_page".to_string(),
-            title: view.title.clone(),
-            status: view.status.clone(),
-            sensitivity: Some(view.sensitivity),
-            file_path: view.file_path.clone(),
-            updated_at: view.updated_at.clone(),
-            content_hash: String::new(),
-            page: None,
-            source: Some(view),
-            assertion: None,
-            chunk: None,
-        });
-        let assertion = self.assertion(object_id)?.map(|view| ObjectView {
-            object_id: object_id.to_string(),
-            object_type: "assertion".to_string(),
-            title: view.label.clone(),
-            status: view.status.clone(),
-            sensitivity: Some(view.sensitivity),
-            file_path: String::new(),
-            updated_at: view.updated_at.clone(),
-            content_hash: String::new(),
-            page: None,
-            source: None,
-            assertion: Some(view),
-            chunk: None,
-        });
-        let chunk = self.chunk(object_id)?.map(|view| ObjectView {
-            object_id: object_id.to_string(),
-            object_type: "chunk".to_string(),
-            title: view.chunk_id.clone(),
-            status: "active".to_string(),
-            sensitivity: None,
-            file_path: String::new(),
-            updated_at: String::new(),
-            content_hash: view.content_sha256.clone(),
-            page: None,
-            source: None,
-            assertion: None,
-            chunk: Some(view),
-        });
-        let view = page.or(source).or(assertion).or(chunk).or_else(|| {
-            projection.as_ref().map(|object| ObjectView {
-                object_id: object.object_id.clone(),
-                object_type: object.object_type.clone(),
-                title: object.title.clone(),
-                status: object.status.clone(),
+        let view = match object_type.as_str() {
+            "wiki_page" => self.page(object_id)?.map(|page| ObjectView {
+                object_id: object_id.to_string(),
+                object_type: object_type.clone(),
+                title: page.title.clone(),
+                status: page.status.clone(),
+                sensitivity: Some(page.sensitivity),
+                file_path: page.file_path.clone(),
+                updated_at: page.updated_at.clone(),
+                content_hash: String::new(),
+                page: Some(page),
+                source: None,
+                assertion: None,
+                chunk: None,
+            }),
+            "source_page" => self.source(object_id)?.map(|source| ObjectView {
+                object_id: object_id.to_string(),
+                object_type: object_type.clone(),
+                title: source.title.clone(),
+                status: source.status.clone(),
+                sensitivity: Some(source.sensitivity),
+                file_path: source.file_path.clone(),
+                updated_at: source.updated_at.clone(),
+                content_hash: String::new(),
+                page: None,
+                source: Some(source),
+                assertion: None,
+                chunk: None,
+            }),
+            "assertion" => self.assertion(object_id)?.map(|assertion| ObjectView {
+                object_id: object_id.to_string(),
+                object_type: object_type.clone(),
+                title: assertion.label.clone(),
+                status: assertion.status.clone(),
+                sensitivity: Some(assertion.sensitivity),
+                file_path: String::new(),
+                updated_at: assertion.updated_at.clone(),
+                content_hash: String::new(),
+                page: None,
+                source: None,
+                assertion: Some(assertion),
+                chunk: None,
+            }),
+            "chunk" => self.chunk(object_id)?.map(|chunk| ObjectView {
+                object_id: object_id.to_string(),
+                object_type: object_type.clone(),
+                title: chunk.chunk_id.clone(),
+                status: "active".to_string(),
+                sensitivity: None,
+                file_path: String::new(),
+                updated_at: String::new(),
+                content_hash: chunk.content_sha256.clone(),
+                page: None,
+                source: None,
+                assertion: None,
+                chunk: Some(chunk),
+            }),
+            _ => None,
+        };
+        Ok(view.or_else(|| {
+            projection.map(|object| ObjectView {
+                object_id: object.object_id,
+                object_type: object.object_type,
+                title: object.title,
+                status: object.status,
                 sensitivity: object.sensitivity,
-                file_path: object.file_path.clone(),
-                updated_at: object.updated_at.clone(),
-                content_hash: object.content_hash.clone(),
+                file_path: object.file_path,
+                updated_at: object.updated_at,
+                content_hash: object.content_hash,
                 page: None,
                 source: None,
                 assertion: None,
                 chunk: None,
             })
-        });
-        Ok(view.map(|view| ObjectView {
-            object_type: if view.object_type.is_empty() {
-                object_type
-            } else {
-                view.object_type
-            },
-            ..view
         }))
     }
 
@@ -472,24 +499,7 @@ impl ReadingService {
     }
 
     fn pages(&self) -> Result<Vec<WikiPageDocument>, ConfigError> {
-        let directory = self.repository.join("wiki");
-        if !directory.exists() {
-            return Ok(Vec::new());
-        }
-        let mut paths = Vec::new();
-        for entry in std::fs::read_dir(&directory).map_err(other_error)? {
-            let path = entry.map_err(other_error)?.path();
-            if path.extension().is_some_and(|extension| extension == "md") {
-                paths.push(path);
-            }
-        }
-        paths.sort();
-        let mut documents = Vec::new();
-        for path in paths {
-            let content = std::fs::read_to_string(&path).map_err(other_error)?;
-            documents.push(parse_wiki_page(&content)?);
-        }
-        Ok(documents)
+        list_wiki_documents(&self.repository)
     }
 }
 
@@ -540,10 +550,4 @@ fn read_optional(path: &Path) -> Result<Option<String>, ConfigError> {
         return Ok(None);
     }
     Ok(Some(std::fs::read_to_string(path).map_err(other_error)?))
-}
-
-fn relative_path(repository: &Path, path: &Path) -> String {
-    path.strip_prefix(repository)
-        .map(|stripped| stripped.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
 }

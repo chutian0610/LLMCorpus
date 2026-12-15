@@ -42,7 +42,6 @@ pub struct SearchParameters {
     pub types: Option<String>,
     pub area_id: Option<String>,
     pub topic: Option<String>,
-    pub mode: Option<String>,
     pub page_size: Option<usize>,
     pub offset: Option<usize>,
 }
@@ -343,7 +342,7 @@ async fn sources(State(state): State<AppState>) -> Response {
 }
 
 async fn source(State(state): State<AppState>, Path(source_id): Path<String>) -> Response {
-    let result = state.store.get_source(&source_id).and_then(|source| {
+    let result = state.reading.source(&source_id).and_then(|source| {
         let Some(source) = source else {
             return Ok(None);
         };
@@ -611,27 +610,11 @@ async fn search(
         query.page_size = page_size.clamp(1, 100);
     }
     query.offset = parameters.offset.unwrap_or(0);
-    let mode = parameters
-        .mode
-        .clone()
-        .unwrap_or_else(|| "grouped".to_string());
     match state.store.search(&query) {
-        Ok(mut results) => {
-            if mode == "flat" {
-                for group in &mut results.groups {
-                    group.group_id = group
-                        .hits
-                        .first()
-                        .map(|hit| hit.object_id.clone())
-                        .unwrap_or_else(|| group.group_id.clone());
-                    group.page_id = None;
-                }
-            }
-            envelope(
-                json!({ "data": { "query": results.query, "mode": mode, "total": results.total, "returned": results.returned, "groups": results.groups }, "error": Value::Null }),
-                StatusCode::OK,
-            )
-        }
+        Ok(results) => envelope(
+            json!({ "data": { "query": results.query, "mode": "grouped", "total": results.total, "returned": results.returned, "groups": results.groups }, "error": Value::Null }),
+            StatusCode::OK,
+        ),
         Err(error) => error_response(
             "SEARCH_FAILED",
             &error.to_string(),

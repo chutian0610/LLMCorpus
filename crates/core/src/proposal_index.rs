@@ -12,7 +12,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .execute_batch(
-                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM objects; DELETE FROM candidates;",
+                "DELETE FROM assertions; DELETE FROM objects; DELETE FROM candidates; DELETE FROM sources;",
             )
             .map_err(other_error)?;
         Ok(())

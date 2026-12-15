@@ -262,7 +262,8 @@ pub fn normalized_content_hash(text: &str) -> String {
     content_hash(normalized_text(text).as_bytes())
 }
 
-fn content_hash(content: &[u8]) -> String {
+/// Returns the SHA-256 hex digest of the given content.
+pub fn content_hash(content: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(content);
     format!("{:x}", hasher.finalize())

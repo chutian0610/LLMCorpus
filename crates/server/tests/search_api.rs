@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use axum::{
     Json,
@@ -102,6 +102,7 @@ fn write_corpus(system: &TestSystem, name: &str) -> (String, String, String) {
     let chunk = manifest.chunks[0].clone();
     let source = SourceRecord {
         source_id: source_id.clone(),
+        sensitivity: llmcorpus_core::Sensitivity::LocalOnly,
         original_raw_id: raw_id.clone(),
         readable_raw_id: raw_id.clone(),
         chunk_set_id: chunk_set_id.clone(),
@@ -207,7 +208,7 @@ async fn the_search_endpoint_returns_grouped_hits_with_evidence() {
     let response = request(
         app.clone(),
         "GET",
-        "/api/v1/search?q=Raft&max_sensitivity=private",
+        "/api/v1/search?q=Raft&max_sensitivity=local-only",
         &token,
         None,
     )
@@ -313,6 +314,58 @@ async fn the_read_endpoints_expose_citation_anchors_and_lineage() {
     let object: Value = serde_json::from_slice(&object.1).unwrap();
     assert_eq!(object["data"]["object_type"], "wiki_page");
     assert!(object["data"]["page"]["assertions"].is_array());
+}
+
+#[tokio::test]
+async fn the_search_endpoint_keeps_the_api_latency_under_two_seconds() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    for index in 0..100 {
+        write_corpus(&system, &format!("Topic{index:03}"));
+    }
+    let app = app(&system, &token);
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+    let queries = [
+        "Topic001",
+        "evidence",
+        "Topic050",
+        "bounded summary",
+        "Topic099",
+    ];
+    let mut samples = Vec::new();
+    for _ in 0..4 {
+        for query in queries {
+            let started = Instant::now();
+            let response = request(
+                app.clone(),
+                "GET",
+                &format!("/api/v1/search?q={}", query.replace(' ', "%20")),
+                &token,
+                None,
+            )
+            .await;
+            samples.push(started.elapsed().as_secs_f64());
+            assert_eq!(response.0, StatusCode::OK);
+            let payload: Value = serde_json::from_slice(&response.1).unwrap();
+            assert!(payload["data"]["total"].as_u64().unwrap() > 0, "{query}");
+        }
+    }
+    samples.sort_by(|left, right| left.partial_cmp(right).unwrap());
+    let percentile = |share: f64| {
+        let index = ((samples.len() as f64 - 1.0) * share).round() as usize;
+        samples[index]
+    };
+    let p50 = percentile(0.5);
+    let p95 = percentile(0.95);
+    let p99 = percentile(0.99);
+    println!(
+        "search API latency over {} queries: P50 {p50:.3}s P95 {p95:.3}s P99 {p99:.3}s",
+        samples.len()
+    );
+    assert!(
+        p95 < 2.0,
+        "the search API P95 must stay below two seconds: {p95:.3}s"
+    );
 }
 
 #[tokio::test]

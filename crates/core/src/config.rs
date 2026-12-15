@@ -68,6 +68,34 @@ impl Sensitivity {
             Sensitivity::Public => "public",
         }
     }
+
+    /// Reads a sensitivity level from its controlled name.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "local-only" => Some(Sensitivity::LocalOnly),
+            "private" => Some(Sensitivity::Private),
+            "public" => Some(Sensitivity::Public),
+            _ => None,
+        }
+    }
+
+    /// The sensitivity order, from the most sensitive class to the least sensitive one.
+    pub fn rank(&self) -> u8 {
+        match self {
+            Sensitivity::LocalOnly => 0,
+            Sensitivity::Private => 1,
+            Sensitivity::Public => 2,
+        }
+    }
+
+    /// Narrows a requested class to the ceiling that the configured policy allows.
+    pub fn narrowed_to(self, ceiling: Sensitivity) -> Sensitivity {
+        if self.rank() >= ceiling.rank() {
+            self
+        } else {
+            ceiling
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -82,7 +110,7 @@ pub struct SensitivityConfig {
 }
 
 fn default_max_searchable() -> Sensitivity {
-    Sensitivity::Private
+    Sensitivity::LocalOnly
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -377,7 +405,7 @@ backoff_max_seconds = 300
 default = "local-only"
 model_dispatch = ["local-only", "private", "public"]
 intercept_patterns = ["secret", "token", "credential", "private-path"]
-max_searchable = "private"
+max_searchable = "local-only"
 
 [git_sync]
 enabled = false

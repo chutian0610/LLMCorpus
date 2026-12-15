@@ -18,10 +18,10 @@ use crate::{
     markdown::{split_frontmatter, split_sections},
     repo::{ConfigError, other_error},
     runtime::RuntimeStore,
-    search::SearchDocument,
+    search::page_search_documents,
     wiki::{
-        AssertionBlock, WikiPageDocument, WikiPageSource, assertion_label, parse_wiki_page,
-        render_wiki_page, wiki_page_path,
+        AssertionBlock, WikiPageDocument, WikiPageSource, assertion_label, list_wiki_documents,
+        parse_wiki_page, render_wiki_page, wiki_page_path,
     },
 };
 
@@ -553,7 +553,7 @@ impl ProposalService {
             std::slice::from_ref(&path),
             &format!("chore(proposals): propose {proposal_id}"),
         )?;
-        let mut record = base_proposal_record(&document);
+        let mut record = proposal_record_from_document(&document);
         record.validation_result = Some("passed".to_string());
         self.store.save_proposal(&record)?;
         self.store.save_candidate(&candidate_record(
@@ -673,7 +673,7 @@ impl ProposalService {
             std::slice::from_ref(&path),
             &format!("chore(proposals): reject {proposal_id}"),
         )?;
-        let mut record = base_proposal_record(&rejected);
+        let mut record = proposal_record_from_document(&rejected);
         record.validation_result = Some("passed".to_string());
         self.store.save_proposal(&record)?;
         Ok(self.rejected_outcome(&rejected))
@@ -843,8 +843,8 @@ impl ProposalService {
             document.frontmatter.candidate_id.as_deref(),
         ))?;
         self.store.save_source(&validation.source_document.source)?;
-        self.index_search_documents(document, validation)?;
-        let mut record = base_proposal_record(document);
+        self.index_search_documents(validation)?;
+        let mut record = proposal_record_from_document(document);
         record.status = ProposalStatus::Applied.as_str().to_string();
         record.validation_result = Some("passed".to_string());
         record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
@@ -857,52 +857,9 @@ impl ProposalService {
     }
 
     /// Keeps the local search index in step with a promoted Wiki Page.
-    fn index_search_documents(
-        &self,
-        document: &ProposalDocument,
-        validation: &ValidatedPromotion,
-    ) -> Result<(), ConfigError> {
-        let page = &validation.wiki_document;
-        let assertion_texts = page
-            .assertions
-            .iter()
-            .map(|assertion| assertion.text.clone())
-            .collect::<Vec<_>>()
-            .join("\n");
-        self.store.upsert_search_document(&SearchDocument {
-            object_id: page.frontmatter.page_id.clone(),
-            object_type: "wiki_page".to_string(),
-            title: page.frontmatter.title.clone(),
-            body: format!("{}\n{}", page.summary, assertion_texts),
-            sensitivity: page.frontmatter.sensitivity,
-            lifecycle_status: page.frontmatter.status.clone(),
-            page_id: Some(page.frontmatter.page_id.clone()),
-            source_id: None,
-            area_id: page.frontmatter.primary_area.clone(),
-            topics: page.frontmatter.topics.clone(),
-            evidence_chunk_ids: Vec::new(),
-            updated_at: page.frontmatter.updated_at.clone(),
-        })?;
-        let assertion = &validation.assertion;
-        self.store.upsert_search_document(&SearchDocument {
-            object_id: assertion.assertion_id.clone(),
-            object_type: "assertion".to_string(),
-            title: assertion.label.clone(),
-            body: assertion.text.clone(),
-            sensitivity: page.frontmatter.sensitivity,
-            lifecycle_status: if assertion.status == "active" {
-                page.frontmatter.status.clone()
-            } else {
-                assertion.status.clone()
-            },
-            page_id: Some(page.frontmatter.page_id.clone()),
-            source_id: assertion.source_id.clone(),
-            area_id: page.frontmatter.primary_area.clone(),
-            topics: page.frontmatter.topics.clone(),
-            evidence_chunk_ids: assertion.evidence_chunk_ids.clone(),
-            updated_at: page.frontmatter.updated_at.clone(),
-        })?;
-        let _ = document;
+    fn index_search_documents(&self, validation: &ValidatedPromotion) -> Result<(), ConfigError> {
+        let documents = page_search_documents(&validation.wiki_document);
+        self.store.upsert_search_documents(&documents)?;
         Ok(())
     }
 
@@ -1014,7 +971,7 @@ impl ProposalService {
             document.frontmatter.candidate_id.as_deref(),
         ))?;
         self.store.save_source(&source.source)?;
-        let mut record = base_proposal_record(document);
+        let mut record = proposal_record_from_document(document);
         record.status = ProposalStatus::Applied.as_str().to_string();
         record.validation_result = Some("passed".to_string());
         record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
@@ -1065,7 +1022,7 @@ impl ProposalService {
             render_proposal(&failed),
         )
         .map_err(other_error)?;
-        let mut record = base_proposal_record(&failed);
+        let mut record = proposal_record_from_document(&failed);
         record.status = status.as_str().to_string();
         record.validation_result = Some(status.as_str().to_string());
         record.validation_errors = details;
@@ -1101,7 +1058,7 @@ impl ProposalService {
         );
         let path = self.proposal_path(&document.frontmatter.proposal_id);
         let _ = std::fs::write(&path, render_proposal(&failed));
-        let mut record = base_proposal_record(&failed);
+        let mut record = proposal_record_from_document(&failed);
         record.status = ProposalStatus::Failed.as_str().to_string();
         record.validation_result = Some("passed".to_string());
         record.application_result = Some(ApplicationResult::Failed.as_str().to_string());
@@ -1358,24 +1315,7 @@ impl ProposalService {
 
     /// Lists every Wiki Page that the daemon can read.
     fn wiki_pages(&self) -> Result<Vec<WikiPageDocument>, ConfigError> {
-        let directory = self.repository.join("wiki");
-        if !directory.exists() {
-            return Ok(Vec::new());
-        }
-        let mut paths = Vec::new();
-        for entry in std::fs::read_dir(&directory).map_err(other_error)? {
-            let path = entry.map_err(other_error)?.path();
-            if path.extension().is_some_and(|extension| extension == "md") {
-                paths.push(path);
-            }
-        }
-        paths.sort();
-        let mut documents = Vec::new();
-        for path in paths {
-            let content = std::fs::read_to_string(&path).map_err(other_error)?;
-            documents.push(parse_wiki_page(&content)?);
-        }
-        Ok(documents)
+        list_wiki_documents(&self.repository)
     }
 
     fn resolve_target(
@@ -1581,7 +1521,8 @@ struct ValidatedPromotion {
     new_source_content: String,
 }
 
-fn base_proposal_record(document: &ProposalDocument) -> ProposalRecord {
+/// Builds the index projection of a proposal record.
+pub fn proposal_record_from_document(document: &ProposalDocument) -> ProposalRecord {
     let frontmatter = &document.frontmatter;
     let application = frontmatter.application.as_ref();
     ProposalRecord {

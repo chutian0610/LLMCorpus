@@ -77,6 +77,7 @@ fn write_corpus(system: &TestSystem, name: &str, page_status: &str, sensitivity:
 
     let source = SourceRecord {
         source_id: source_id.clone(),
+        sensitivity: llmcorpus_core::Sensitivity::LocalOnly,
         original_raw_id: raw_id.clone(),
         readable_raw_id: raw_id.clone(),
         chunk_set_id: chunk_set_id.clone(),
@@ -160,7 +161,7 @@ fn search_returns_assertion_hits_grouped_by_the_canonical_page() {
     let page_id = write_corpus(&system, "Raft", "active", "local-only");
     rebuild(&system);
 
-    let query = SearchQuery::new("Raft", llmcorpus_core::Sensitivity::Private);
+    let query = SearchQuery::new("Raft", llmcorpus_core::Sensitivity::LocalOnly);
     let results = system.store.search(&query).unwrap();
     assert!(results.total > 0, "results: {results:?}");
     let group = results
@@ -192,8 +193,8 @@ fn search_excludes_lifecycle_and_sensitivity_content() {
     write_corpus(&system, "Active", "active", "local-only");
     rebuild(&system);
 
-    let query = SearchQuery::new("evidence", llmcorpus_core::Sensitivity::LocalOnly);
-    let results = system.store.search(&query).unwrap();
+    let local = SearchQuery::new("evidence", llmcorpus_core::Sensitivity::LocalOnly);
+    let results = system.store.search(&local).unwrap();
     let titles = results
         .groups
         .iter()
@@ -203,12 +204,11 @@ fn search_excludes_lifecycle_and_sensitivity_content() {
         titles.iter().any(|title| title == "Active Page"),
         "{titles:?}"
     );
-    for excluded in [
-        "Draft Page",
-        "Retired Page",
-        "Deprecated Page",
-        "Public Page",
-    ] {
+    assert!(
+        titles.iter().any(|title| title == "Public Page"),
+        "a local-only request sees every class: {titles:?}"
+    );
+    for excluded in ["Draft Page", "Retired Page", "Deprecated Page"] {
         assert!(!titles.iter().any(|title| title == excluded), "{titles:?}");
     }
     let hit_pages = results
@@ -217,7 +217,13 @@ fn search_excludes_lifecycle_and_sensitivity_content() {
         .filter(|group| group.page_id.is_some())
         .map(|group| group.title.clone())
         .collect::<Vec<_>>();
-    assert_eq!(hit_pages, vec!["Active Page".to_string()], "{hit_pages:?}");
+    let mut sorted_pages = hit_pages.clone();
+    sorted_pages.sort();
+    assert_eq!(
+        sorted_pages,
+        vec!["Active Page".to_string(), "Public Page".to_string()],
+        "{hit_pages:?}"
+    );
 
     let private = SearchQuery::new("evidence", llmcorpus_core::Sensitivity::Private);
     let results = system.store.search(&private).unwrap();
@@ -227,8 +233,12 @@ fn search_excludes_lifecycle_and_sensitivity_content() {
         .map(|group| group.title.clone())
         .collect::<Vec<_>>();
     assert!(
-        !titles.iter().any(|title| title == "Public Page"),
-        "a private ceiling excludes public content: {titles:?}"
+        titles.iter().any(|title| title == "Public Page"),
+        "a private request sees public content: {titles:?}"
+    );
+    assert!(
+        !titles.iter().any(|title| title == "Active Page"),
+        "a private request excludes local-only content: {titles:?}"
     );
 
     let public = SearchQuery::new("evidence", llmcorpus_core::Sensitivity::Public);
@@ -240,12 +250,16 @@ fn search_excludes_lifecycle_and_sensitivity_content() {
         .collect::<Vec<_>>();
     assert!(
         titles.iter().any(|title| title == "Public Page"),
-        "a public ceiling includes public content: {titles:?}"
+        "a public request sees public content: {titles:?}"
+    );
+    assert!(
+        !titles.iter().any(|title| title == "Active Page"),
+        "a public request excludes local-only content: {titles:?}"
     );
 
     let statuses = SearchQuery {
         statuses: vec!["draft".to_string()],
-        ..SearchQuery::new("evidence", llmcorpus_core::Sensitivity::Private)
+        ..SearchQuery::new("evidence", llmcorpus_core::Sensitivity::LocalOnly)
     };
     let results = system.store.search(&statuses).unwrap();
     let titles = results
@@ -321,7 +335,7 @@ fn rebuilding_the_derived_index_preserves_search_and_object_lookup() {
     let system = test_system();
     let page_id = write_corpus(&system, "Raft", "active", "local-only");
     rebuild(&system);
-    let query = SearchQuery::new("Raft", llmcorpus_core::Sensitivity::Private);
+    let query = SearchQuery::new("Raft", llmcorpus_core::Sensitivity::LocalOnly);
     let before = system.store.search(&query).unwrap();
     let reading = ReadingService::new(&system.repository, system.store.clone());
     let page_before = reading.page(&page_id).unwrap().unwrap();
@@ -380,7 +394,7 @@ fn a_hundred_source_fixture_keeps_the_search_latency_under_two_seconds() {
                 .store
                 .search(&SearchQuery::new(
                     query,
-                    llmcorpus_core::Sensitivity::Private,
+                    llmcorpus_core::Sensitivity::LocalOnly,
                 ))
                 .unwrap();
             samples.push(started.elapsed().as_secs_f64());

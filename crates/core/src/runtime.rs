@@ -17,6 +17,7 @@ pub const RUNTIME_SCHEMA_VERSION: i32 = 5;
 const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                     CREATE TABLE IF NOT EXISTS sources (
                         source_id TEXT PRIMARY KEY,
+                        sensitivity TEXT NOT NULL DEFAULT 'local-only',
                         original_raw_id TEXT NOT NULL UNIQUE,
                         readable_raw_id TEXT NOT NULL,
                         chunk_set_id TEXT NOT NULL,
@@ -303,6 +304,7 @@ impl RuntimeStore {
             connection
                 .execute_batch(&format!(
                     r#"
+                    ALTER TABLE sources ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'local-only';
                     {search_schema}
                     PRAGMA user_version = 5;
                     "#,

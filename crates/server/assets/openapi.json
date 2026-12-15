@@ -119,6 +119,7 @@
     "/api/v1/chunks/{chunk_id}": {
       "get": {
         "operationId": "getChunk",
+        "summary": "Inspect a Chunk and its lineage through the Readable Raw to the Original Raw",
         "security": [{"bearerAuth": []}],
         "parameters": [
           {
@@ -212,6 +213,7 @@
     "/api/v1/sources/{source_id}": {
       "get": {
         "operationId": "getSource",
+        "summary": "Read a Source Page with its candidates, chunks, and lineage",
         "security": [{"bearerAuth": []}],
         "parameters": [
           {"name": "source_id", "in": "path", "required": true, "schema": {"type": "string"}}
@@ -362,7 +364,6 @@
           {"name": "types", "in": "query", "required": false, "schema": {"type": "string"}},
           {"name": "area_id", "in": "query", "required": false, "schema": {"type": "string"}},
           {"name": "topic", "in": "query", "required": false, "schema": {"type": "string"}},
-          {"name": "mode", "in": "query", "required": false, "schema": {"type": "string", "enum": ["grouped", "flat"]}},
           {"name": "page_size", "in": "query", "required": false, "schema": {"type": "integer"}},
           {"name": "offset", "in": "query", "required": false, "schema": {"type": "integer"}}
         ],

@@ -222,6 +222,39 @@ type PageView = {
   sources: { source_id: string; title: string }[];
 };
 
+type SourceView = {
+  source_id: string;
+  title: string;
+  status: string;
+  summary: string;
+  key_points: string[];
+  structure: string;
+  original_raw_id: string;
+  readable_raw_id: string;
+  chunk_set_id: string;
+  candidate_assertions: {
+    candidate_id: string;
+    text: string;
+    lifecycle_status: string;
+    promoted_assertion_id: string | null;
+  }[];
+  chunks: { chunk_id: string; ordinal: number; heading_path: string[] }[];
+};
+
+type ChunkView = {
+  chunk_id: string;
+  chunk_set_id: string;
+  ordinal: number;
+  heading_path: string[];
+  content_sha256: string;
+  text: string;
+  lineage: {
+    chunk_id: string;
+    readable_raw: { raw_id: string; original_filename: string; manifest_path: string } | null;
+    original_raw: { raw_id: string; original_filename: string; manifest_path: string } | null;
+  } | null;
+};
+
 type ApiEnvelope<T> = {
   data: T | null;
   error: { code: string; message: string } | null;
@@ -256,7 +289,7 @@ export default function App() {
   const [searchTerm, setSearchTerm] = useState("");
   const [submittedSearch, setSubmittedSearch] = useState("");
   const [selectedObject, setSelectedObject] = useState<{
-    kind: "page" | "assertion";
+    kind: "page" | "assertion" | "source" | "chunk";
     id: string;
   } | null>(null);
   const queryClient = useQueryClient();
@@ -371,18 +404,23 @@ export default function App() {
   });
   const readQuery = useQuery({
     enabled: selectedObject !== null && submittedToken.length > 0,
-    queryFn: async (): Promise<PageView | AssertionView | null> => {
+    queryFn: async (): Promise<
+      PageView | AssertionView | SourceView | ChunkView | null
+    > => {
       if (!selectedObject) {
         return null;
       }
       const path =
         selectedObject.kind === "page"
           ? `/api/v1/pages/${selectedObject.id}`
-          : `/api/v1/assertions/${selectedObject.id}`;
-      const payload = await fetchEnvelope<PageView | AssertionView>(
-        path,
-        submittedToken,
-      );
+          : selectedObject.kind === "assertion"
+            ? `/api/v1/assertions/${selectedObject.id}`
+            : selectedObject.kind === "source"
+              ? `/api/v1/sources/${selectedObject.id}`
+              : `/api/v1/chunks/${selectedObject.id}`;
+      const payload = await fetchEnvelope<
+        PageView | AssertionView | SourceView | ChunkView
+      >(path, submittedToken);
       return payload.data;
     },
     queryKey: ["read", submittedToken, selectedObject],
@@ -695,8 +733,71 @@ export default function App() {
             ))}
             <h4>Sources</h4>
             {(readQuery.data as PageView).sources.map((source) => (
-              <span key={source.source_id}>{`${source.source_id} ${source.title}`}</span>
+              <div key={source.source_id}>
+                <span>{`${source.source_id} ${source.title}`}</span>
+                <button
+                  onClick={() =>
+                    setSelectedObject({ kind: "source", id: source.source_id })
+                  }
+                  type="button"
+                >
+                  Open source
+                </button>
+              </div>
             ))}
+          </article>
+        ) : null}
+        {readQuery.data && "candidate_assertions" in readQuery.data ? (
+          <article>
+            <h3>{(readQuery.data as SourceView).title}</h3>
+            <span>{(readQuery.data as SourceView).source_id}</span>
+            <span>{`Lifecycle ${(readQuery.data as SourceView).status}`}</span>
+            <span>{`Chunk Set ${(readQuery.data as SourceView).chunk_set_id}`}</span>
+            <span>{`Original Raw ${(readQuery.data as SourceView).original_raw_id}`}</span>
+            <span>{`Readable Raw ${(readQuery.data as SourceView).readable_raw_id}`}</span>
+            <p>{(readQuery.data as SourceView).summary}</p>
+            <h4>Key points</h4>
+            {(readQuery.data as SourceView).key_points.map((point) => (
+              <span key={point}>{point}</span>
+            ))}
+            <h4>Candidate assertions</h4>
+            {(readQuery.data as SourceView).candidate_assertions.map((candidate) => (
+              <div key={candidate.candidate_id}>
+                <span>{candidate.candidate_id}</span>
+                <span>{`Lifecycle ${candidate.lifecycle_status}`}</span>
+                <span>{`Promoted ${candidate.promoted_assertion_id ?? "none"}`}</span>
+                <p>{candidate.text}</p>
+              </div>
+            ))}
+            <h4>Chunks</h4>
+            {(readQuery.data as SourceView).chunks.map((chunk) => (
+              <div key={chunk.chunk_id}>
+                <span>{chunk.chunk_id}</span>
+                <span>{`Ordinal ${chunk.ordinal}`}</span>
+                <button
+                  onClick={() =>
+                    setSelectedObject({ kind: "chunk", id: chunk.chunk_id })
+                  }
+                  type="button"
+                >
+                  Open chunk
+                </button>
+              </div>
+            ))}
+          </article>
+        ) : null}
+        {readQuery.data && "ordinal" in readQuery.data ? (
+          <article>
+            <h3>{(readQuery.data as ChunkView).chunk_id}</h3>
+            <span>{`Chunk Set ${(readQuery.data as ChunkView).chunk_set_id}`}</span>
+            <span>{`Ordinal ${(readQuery.data as ChunkView).ordinal}`}</span>
+            <span>{`Heading ${(readQuery.data as ChunkView).heading_path.join(" > ") || "root"}`}</span>
+            <span>{(readQuery.data as ChunkView).content_sha256}</span>
+            <pre>{(readQuery.data as ChunkView).text}</pre>
+            <h4>Lineage</h4>
+            <span>{`Readable Raw ${(readQuery.data as ChunkView).lineage?.readable_raw?.raw_id ?? "unresolved"}`}</span>
+            <span>{`Original Raw ${(readQuery.data as ChunkView).lineage?.original_raw?.raw_id ?? "unresolved"}`}</span>
+            <span>{`Manifest ${(readQuery.data as ChunkView).lineage?.original_raw?.manifest_path ?? "unresolved"}`}</span>
           </article>
         ) : null}
         {readQuery.data && "citations" in readQuery.data ? (
@@ -709,9 +810,19 @@ export default function App() {
             <p>{(readQuery.data as AssertionView).text}</p>
             <h4>Citation anchors</h4>
             {(readQuery.data as AssertionView).citations.map((citation) => (
-              <span key={citation.chunk_id}>
-                {`${citation.chunk_id} ${citation.chunk_set_id ?? "unresolved"} ${citation.content_sha256 ?? "unresolved"}`}
-              </span>
+              <div key={citation.chunk_id}>
+                <span>
+                  {`${citation.chunk_id} ${citation.chunk_set_id ?? "unresolved"} ${citation.content_sha256 ?? "unresolved"}`}
+                </span>
+                <button
+                  onClick={() =>
+                    setSelectedObject({ kind: "chunk", id: citation.chunk_id })
+                  }
+                  type="button"
+                >
+                  Open chunk
+                </button>
+              </div>
             ))}
             <h4>Lineage</h4>
             {(readQuery.data as AssertionView).lineage.map((lineage) => (
