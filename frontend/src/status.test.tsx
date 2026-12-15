@@ -45,10 +45,32 @@ describe("system status", () => {
       }),
       { status: 200 },
     );
+    const chunksResponse = new Response(
+      JSON.stringify({
+        data: [
+          {
+            chunk_id: "chunk_01EXAMPLEULID0000000000",
+            chunk_set_id: "chunkset_01EXAMPLEULID000000000",
+            original_raw_id: "raw_01EXAMPLEULID0000000000",
+            readable_raw_id: "raw_01EXAMPLEULID0000000000",
+            ordinal: 1,
+            heading_path: ["Example"],
+            byte_start: 0,
+            byte_end: 31,
+            content_sha256:
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            text: "First evidence paragraph.",
+          },
+        ],
+        error: null,
+      }),
+      { status: 200 },
+    );
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/v1/raws")) return rawsResponse;
       if (url.endsWith("/api/v1/tasks")) return tasksResponse;
+      if (url.endsWith("/api/v1/chunks")) return chunksResponse;
       return statusResponse;
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -76,6 +98,21 @@ describe("system status", () => {
     expect(screen.getByText("uploaded")).toBeVisible();
     expect(screen.getByText("active")).toBeVisible();
     expect(screen.getByText("canonical")).toBeVisible();
+    expect(await screen.findByText("Chunks")).toBeVisible();
+    expect(screen.getByText("chunk_01EXAMPLEULID0000000000")).toBeVisible();
+    expect(
+      screen.getByText("Chunk Set chunkset_01EXAMPLEULID000000000"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("Original Raw raw_01EXAMPLEULID0000000000"),
+    ).toBeVisible();
+    expect(
+      screen.getByText("Readable Raw raw_01EXAMPLEULID0000000000"),
+    ).toBeVisible();
+    expect(screen.getByText("Heading Example")).toBeVisible();
+    expect(screen.getByText("Ordinal 1")).toBeVisible();
+    expect(screen.getByText("Bytes 0–31")).toBeVisible();
+    expect(screen.getByText("First evidence paragraph.")).toBeVisible();
     expect(screen.getByText("Task completed")).toBeVisible();
   });
 });

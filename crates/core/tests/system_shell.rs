@@ -1,6 +1,8 @@
 use std::fs;
 
-use llmcorpus_core::{Config, DaemonLock, RuntimeStore, initialize_repository};
+use llmcorpus_core::{
+    Config, DaemonLock, RuntimeStore, initialize_repository, runtime::RUNTIME_SCHEMA_VERSION,
+};
 use tempfile::TempDir;
 
 #[test]
@@ -22,11 +24,11 @@ fn init_creates_runtime_and_rejects_second_init() {
     );
 
     let store = RuntimeStore::open(&runtime).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.schema_version().unwrap(), RUNTIME_SCHEMA_VERSION);
 
     let second = initialize_repository(&repository, &runtime);
     assert!(second.is_err());
-    assert_eq!(store.schema_version().unwrap(), 1);
+    assert_eq!(store.schema_version().unwrap(), RUNTIME_SCHEMA_VERSION);
 }
 
 #[test]
@@ -89,7 +91,9 @@ fn runtime_store_rejects_incompatible_schema() {
     let runtime = workspace.path().join("runtime");
     RuntimeStore::open(&runtime).unwrap();
     let connection = rusqlite::Connection::open(runtime.join("index.sqlite3")).unwrap();
-    connection.pragma_update(None, "user_version", 2).unwrap();
+    connection
+        .pragma_update(None, "user_version", RUNTIME_SCHEMA_VERSION + 1)
+        .unwrap();
     drop(connection);
 
     let result = RuntimeStore::open(&runtime);
@@ -99,6 +103,6 @@ fn runtime_store_rejects_incompatible_schema() {
     assert!(
         error
             .to_string()
-            .contains("schema version 2 is incompatible")
+            .contains("schema version 3 is incompatible")
     );
 }

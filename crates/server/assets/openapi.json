@@ -99,6 +99,103 @@
         }
       }
     }
+    ,
+    "/api/v1/chunks": {
+      "get": {
+        "operationId": "listChunks",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {
+            "description": "Immutable chunks",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ChunkListEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/chunks/{chunk_id}": {
+      "get": {
+        "operationId": "getChunk",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {
+            "name": "chunk_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chunk content and lineage",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ChunkEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/chunk-sets/{chunk_set_id}": {
+      "get": {
+        "operationId": "getChunkSet",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {
+            "name": "chunk_set_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Immutable Chunk Set",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ChunkSetEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
+    "/api/v1/citations/validate": {
+      "post": {
+        "operationId": "validateCitations",
+        "security": [{"bearerAuth": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {"$ref": "#/components/schemas/CitationReference"}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "All citations resolve and match",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/CitationValidationEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "422": {
+            "description": "Invalid, missing, duplicated, or hash-mismatched citation",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/ErrorEnvelope"}}
+            }
+          }
+        }
+      }
+    }
   },
   "components": {
     "securitySchemes": {
@@ -214,6 +311,98 @@
         "type": "object",
         "properties": {
           "data": {"type": "array", "items": {"$ref": "#/components/schemas/RawRecord"}},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "ChunkRecord": {
+        "type": "object",
+        "required": [
+          "chunk_id",
+          "chunk_set_id",
+          "original_raw_id",
+          "readable_raw_id",
+          "ordinal",
+          "heading_path",
+          "byte_start",
+          "byte_end",
+          "content_sha256",
+          "text"
+        ],
+        "properties": {
+          "chunk_id": {"type": "string"},
+          "chunk_set_id": {"type": "string"},
+          "original_raw_id": {"type": "string"},
+          "readable_raw_id": {"type": "string"},
+          "ordinal": {"type": "integer", "format": "int32", "minimum": 1},
+          "heading_path": {"type": "array", "items": {"type": "string"}},
+          "byte_start": {"type": "integer", "format": "int64", "minimum": 0},
+          "byte_end": {"type": "integer", "format": "int64", "minimum": 0},
+          "content_sha256": {"type": "string"},
+          "text": {"type": "string"}
+        }
+      },
+      "ChunkSetRecord": {
+        "type": "object",
+        "required": [
+          "chunk_set_id",
+          "original_raw_id",
+          "readable_raw_id",
+          "algorithm",
+          "source_sha256",
+          "created_at",
+          "chunk_count"
+        ],
+        "properties": {
+          "chunk_set_id": {"type": "string"},
+          "original_raw_id": {"type": "string"},
+          "readable_raw_id": {"type": "string"},
+          "algorithm": {"type": "string"},
+          "source_sha256": {"type": "string"},
+          "created_at": {"type": "string", "format": "date-time"},
+          "chunk_count": {"type": "integer", "format": "int32", "minimum": 1}
+        }
+      },
+      "CitationReference": {
+        "type": "object",
+        "required": ["chunk_set_id", "chunk_id", "content_sha256"],
+        "properties": {
+          "chunk_set_id": {"type": "string"},
+          "chunk_id": {"type": "string"},
+          "content_sha256": {"type": "string"}
+        }
+      },
+      "ChunkListEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"type": "array", "items": {"$ref": "#/components/schemas/ChunkRecord"}},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "ChunkEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"oneOf": [{"$ref": "#/components/schemas/ChunkRecord"}, {"type": "null", "nullable": true}]},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "ChunkSetEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"oneOf": [{"$ref": "#/components/schemas/ChunkSetRecord"}, {"type": "null", "nullable": true}]},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "CitationValidationEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": ["valid", "count"],
+            "properties": {
+              "valid": {"type": "boolean"},
+              "count": {"type": "integer", "minimum": 0}
+            }
+          },
           "error": {"type": "null", "nullable": true}
         }
       },

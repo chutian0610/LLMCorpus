@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use axum::http::{Request, StatusCode};
 use llmcorpus_core::{
-    Config, MemoryStorage, RawBlobStorage, RawIngestionService, RuntimeStore, initialize_repository,
+    Config, MemoryStorage, RawBlobStorage, RawIngestionService, RuntimeStore,
+    initialize_repository, runtime::RUNTIME_SCHEMA_VERSION,
 };
 use llmcorpus_server::{AUTHORIZATION_PREFIX, create_router};
 use tempfile::TempDir;
@@ -128,7 +129,7 @@ async fn authenticated_status_and_embedded_frontend_are_served() {
         .await
         .unwrap();
     let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(payload["data"]["schema_version"], 1);
+    assert_eq!(payload["data"]["schema_version"], RUNTIME_SCHEMA_VERSION);
     assert_eq!(payload["data"]["daemon_id"], "default");
     assert_eq!(payload["data"]["repository"], "ready");
     assert_eq!(payload["data"]["task_queue"], "ready");
