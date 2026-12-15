@@ -1,0 +1,154 @@
+frontend/src/App.tsx
+  s_3564afdd08eb7f::t_85d825d5787c5f 399-408,485-597
+  s_3564afdd08eb7f::t_2e082aaf3b807e 1,103-152,161-162,165-170,182-184,253-326
+crates/core/src/proposals.rs
+  s_3564afdd08eb7f::t_9ff4be955504b7 679,700,741,747-762,772-955
+  s_3564afdd08eb7f::t_3cdd24878d475d 397
+  s_3564afdd08eb7f::t_c9b55f236ba64f 763-771
+  s_3564afdd08eb7f::t_621af58ea4fb8b 463,581
+  s_3564afdd08eb7f::t_f7523a9a70717a 1355-1650
+  s_3564afdd08eb7f::t_38eeb7a4042570 8
+  s_3564afdd08eb7f::t_759c2e4ca0b810 1318-1320
+  s_3564afdd08eb7f::t_ec99f36762319c 1651-1996
+  s_3564afdd08eb7f::t_10296e1554fdf7 957-1267,1274-1317,1321-1354
+  s_3564afdd08eb7f::t_d3ee6364af7457 211
+  s_3564afdd08eb7f::t_a3923f6fa1b4f6 1-7,9-210,212-291
+  s_3564afdd08eb7f::t_91f41c2a813ff8 292-338,346-396,398-462,464-484,492-534,542-580,582-678,680-699,701-740,742-746,956
+  s_3564afdd08eb7f::t_9506804d6dd25f 339-345,485-491,535-541,1268-1273
+crates/core/tests/promotion.rs
+  s_3564afdd08eb7f::t_7d42dd74c24154 1-7,11-201,209-367,369-376,379-571,574-618
+  s_3564afdd08eb7f::t_bce28997c54375 8-10,202-208,368,377-378,572-573
+crates/server/assets/openapi.json
+  s_3564afdd08eb7f::t_cc6bfdf02086a5 264-351
+crates/server/src/main.rs
+  s_3564afdd08eb7f::t_424f9dc28ac416 281
+  s_3564afdd08eb7f::t_5cc9384a512291 280,282-284,286-291
+  s_3564afdd08eb7f::t_2e06036197b460 250
+crates/server/Cargo.toml
+  s_3564afdd08eb7f::t_76ce0e514b34ed 22
+crates/core/src/git.rs
+  s_3564afdd08eb7f::t_2515e29b4a9ac9 13,24,35-37,46-47,49,51-57,84,94-100,102,104-124,139,142,158-169
+  s_3564afdd08eb7f::t_36b3de9260963a 44-45,48,50
+  s_3564afdd08eb7f::t_62ae40f4c74959 1-12,14-23,25-34,38-43,58-67,71-83,85-93,101,103,140-141,143-157,170
+  s_3564afdd08eb7f::t_6bdf283e01df13 68-70
+  s_3564afdd08eb7f::t_bcb56834a61c86 125-138
+crates/core/src/runtime.rs
+  s_3564afdd08eb7f::t_b28dc41eab1927 263-270,317
+  s_3564afdd08eb7f::t_656ad6d56e3f20 15,61-122
+  s_3564afdd08eb7f::t_01b31b71bc45e2 206-207,210
+  s_3564afdd08eb7f::t_965c51ac6b965b 256-257,260
+  s_3564afdd08eb7f::t_a3ff9b9302dd87 123-124
+  s_3564afdd08eb7f::t_12f47946c43f70 261-262
+frontend/dist/index.html
+  s_3564afdd08eb7f::t_4e5d4c784b969c 7
+crates/core/src/wiki.rs
+  s_3564afdd08eb7f::t_aba732e0934d5a 1-165,167-324
+  s_3564afdd08eb7f::t_621af58ea4fb8b 166
+docs/adr/0030-governed-candidate-promotion-and-atomic-application.md
+  s_3564afdd08eb7f::t_7627641e49d079 1-29
+frontend/src/proposals.test.tsx
+  s_3564afdd08eb7f::t_97e394d340eb2a 1-162
+crates/core/src/lib.rs
+  s_3564afdd08eb7f::t_cb15f84aa9e937 4,7,11,26,30-34,38
+crates/server/tests/proposal_api.rs
+  s_3564afdd08eb7f::t_a52d00c7dade10 2-447
+  s_3564afdd08eb7f::t_72b5526b5258a2 1
+frontend/dist/assets/index-DOHd-2QO.js
+  s_3564afdd08eb7f::t_4e5d4c784b969c 1-9
+frontend/src/status.test.tsx
+  s_3564afdd08eb7f::t_4206c6ff5bfb05 146-153,162-163
+crates/core/src/config.rs
+  s_3564afdd08eb7f::t_f33398a4089406 3
+  s_3564afdd08eb7f::t_d2af3ba90dfd96 54
+  s_3564afdd08eb7f::t_fa487406f7151a 62-71
+crates/core/src/extraction.rs
+  s_3564afdd08eb7f::t_be61d0ebb07173 152-153,214,217,838,1261,1351
+crates/server/tests/source_api.rs
+  s_3564afdd08eb7f::t_5b17c5f999af37 177-181
+GLOSSARY.md
+  s_3564afdd08eb7f::t_559c4b3e7de47c 132-135
+crates/server/src/lib.rs
+  s_3564afdd08eb7f::t_32bf85aa4bd35d 402-495,497,501-512,514,522-544
+  s_3564afdd08eb7f::t_b9e0757f255643 496,513
+  s_3564afdd08eb7f::t_e4e6e4937a00e1 632-660
+  s_3564afdd08eb7f::t_0f3686e6c894c4 97,102,111,119
+  s_3564afdd08eb7f::t_3cdd24878d475d 498-500,515-516,518-519,521
+  s_3564afdd08eb7f::t_27aba8dac584a2 3,12-13,15,31-58,88,90,98-101,139-149
+  s_3564afdd08eb7f::t_bb431602751513 517,520
+Cargo.lock
+  s_3564afdd08eb7f::t_91f71b9b413323 923
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c42a6fa92d9b2d766c69570f7d4bcda9be4930a0",
+  "prompts": {},
+  "sessions": {
+    "s_3564afdd08eb7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27811-33d5-7181-b2c2-d6fd37178509",
+        "model": "minimax-cn/MiniMax-M3.1-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_01b31b71bc45e2": 2,
+    "t_0f3686e6c894c4": 2,
+    "t_10296e1554fdf7": 2,
+    "t_13a9fdf25e8bab": 2,
+    "t_2515e29b4a9ac9": 2,
+    "t_27aba8dac584a2": 2,
+    "t_2e06036197b460": 2,
+    "t_2e082aaf3b807e": 2,
+    "t_32bf85aa4bd35d": 2,
+    "t_36b3de9260963a": 2,
+    "t_38eeb7a4042570": 2,
+    "t_3cdd24878d475d": 2,
+    "t_4206c6ff5bfb05": 2,
+    "t_424f9dc28ac416": 2,
+    "t_4e5d4c784b969c": 2,
+    "t_559c4b3e7de47c": 2,
+    "t_5b17c5f999af37": 2,
+    "t_5cc9384a512291": 2,
+    "t_621af58ea4fb8b": 2,
+    "t_62ae40f4c74959": 2,
+    "t_656ad6d56e3f20": 2,
+    "t_6bdf283e01df13": 2,
+    "t_6eb2a458b1c016": 2,
+    "t_72b5526b5258a2": 2,
+    "t_759c2e4ca0b810": 2,
+    "t_7627641e49d079": 2,
+    "t_76ce0e514b34ed": 2,
+    "t_7d42dd74c24154": 2,
+    "t_83655eb0d80a0d": 2,
+    "t_85d825d5787c5f": 2,
+    "t_91f41c2a813ff8": 2,
+    "t_9506804d6dd25f": 2,
+    "t_965c51ac6b965b": 2,
+    "t_97e394d340eb2a": 2,
+    "t_9ff4be955504b7": 2,
+    "t_a3923f6fa1b4f6": 2,
+    "t_a52d00c7dade10": 2,
+    "t_a646587fbdca58": 2,
+    "t_aba732e0934d5a": 2,
+    "t_b28dc41eab1927": 2,
+    "t_b9e0757f255643": 2,
+    "t_bb431602751513": 2,
+    "t_bcb56834a61c86": 2,
+    "t_bce28997c54375": 2,
+    "t_be61d0ebb07173": 2,
+    "t_c0abd824cb08b9": 2,
+    "t_c9b55f236ba64f": 2,
+    "t_cb15f84aa9e937": 2,
+    "t_cc6bfdf02086a5": 2,
+    "t_d2af3ba90dfd96": 2,
+    "t_d3ee6364af7457": 2,
+    "t_e4e6e4937a00e1": 2,
+    "t_ec99f36762319c": 2,
+    "t_f33398a4089406": 2,
+    "t_f7523a9a70717a": 2,
+    "t_fa487406f7151a": 2
+  }
+}
