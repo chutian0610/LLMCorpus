@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::{
     chunks::content_hash,
     config::Sensitivity,
+    extraction::SourceManifest,
     markdown::split_frontmatter,
     proposals::{AssertionRecord, CandidateRecord, ObjectRecord},
     reading::source_documents,
@@ -13,6 +14,38 @@ use crate::{
     search::{SearchDocument, page_search_documents},
     wiki::{WikiPageDocument, list_wiki_documents},
 };
+
+/// Builds the search document of one Source Page.
+pub fn source_search_document(manifest: &SourceManifest) -> SearchDocument {
+    let pending_candidates = manifest
+        .source
+        .candidate_assertions
+        .iter()
+        .filter(|candidate| candidate.lifecycle_status != "accepted")
+        .map(|candidate| candidate.text.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let body = format!(
+        "{}\n\n{}\n{}",
+        manifest.source.summary,
+        manifest.source.key_points.join("\n"),
+        pending_candidates
+    );
+    SearchDocument {
+        object_id: manifest.source.source_id.clone(),
+        object_type: "source_page".to_string(),
+        title: manifest.source.title.clone(),
+        body,
+        sensitivity: manifest.source.sensitivity,
+        lifecycle_status: manifest.source.lifecycle_status.clone(),
+        page_id: None,
+        source_id: Some(manifest.source.source_id.clone()),
+        area_id: None,
+        topics: Vec::new(),
+        evidence_chunk_ids: Vec::new(),
+        updated_at: manifest.source.updated_at.clone(),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct RebuildReport {
@@ -46,50 +79,12 @@ impl KnowledgeIndex {
         let sources = source_documents(&self.repository)?;
         let mut candidates_by_id = std::collections::HashMap::new();
         for manifest in &sources {
-            self.store.save_source(&manifest.source)?;
+            self.index_source(manifest)?;
             report.source_count += 1;
             for candidate in &manifest.source.candidate_assertions {
-                self.store.save_candidate(&CandidateRecord {
-                    candidate_id: candidate.candidate_id.clone(),
-                    kind: "assertion".to_string(),
-                    source_id: manifest.source.source_id.clone(),
-                    extraction_id: candidate.extraction_record_id.clone(),
-                    status: candidate.lifecycle_status.clone(),
-                    proposal_id: None,
-                    confidence: candidate.confidence,
-                })?;
                 candidates_by_id.insert(candidate.candidate_id.clone(), candidate.clone());
                 report.candidate_count += 1;
             }
-            let title = manifest.source.title.clone();
-            let pending_candidates = manifest
-                .source
-                .candidate_assertions
-                .iter()
-                .filter(|candidate| candidate.lifecycle_status != "accepted")
-                .map(|candidate| candidate.text.clone())
-                .collect::<Vec<_>>()
-                .join("\n");
-            let body = format!(
-                "{}\n\n{}\n{}",
-                manifest.source.summary,
-                manifest.source.key_points.join("\n"),
-                pending_candidates
-            );
-            self.store.upsert_search_document(&SearchDocument {
-                object_id: manifest.source.source_id.clone(),
-                object_type: "source_page".to_string(),
-                title: title.clone(),
-                body,
-                sensitivity: manifest.source.sensitivity,
-                lifecycle_status: manifest.source.lifecycle_status.clone(),
-                page_id: None,
-                source_id: Some(manifest.source.source_id.clone()),
-                area_id: None,
-                topics: Vec::new(),
-                evidence_chunk_ids: Vec::new(),
-                updated_at: manifest.source.updated_at.clone(),
-            })?;
         }
 
         for document in self.wiki_documents()? {
@@ -156,9 +151,66 @@ impl KnowledgeIndex {
         }
 
         self.index_area_and_dispute_pages()?;
+        self.index_relationship_records()?;
         self.reconcile_proposals()?;
         report.search_document_count = self.store.search_document_count()?;
         Ok(report)
+    }
+
+    /// Indexes one Source Page and its Candidate Assertions.
+    pub fn index_source(&self, manifest: &SourceManifest) -> Result<(), ConfigError> {
+        self.store.save_source(&manifest.source)?;
+        let path = self
+            .repository
+            .join("sources")
+            .join(format!("{}.md", manifest.source.source_id));
+        let markdown = std::fs::read_to_string(&path).map_err(other_error)?;
+        self.store.save_object(&ObjectRecord {
+            object_id: manifest.source.source_id.clone(),
+            object_type: "source_page".to_string(),
+            file_path: relative_path(&self.repository, &path),
+            title: manifest.source.title.clone(),
+            status: manifest.source.lifecycle_status.clone(),
+            sensitivity: Some(manifest.source.sensitivity),
+            updated_at: manifest.source.updated_at.clone(),
+            content_hash: content_hash(markdown.as_bytes()),
+        })?;
+        for candidate in &manifest.source.candidate_assertions {
+            self.store.save_candidate(&CandidateRecord {
+                candidate_id: candidate.candidate_id.clone(),
+                kind: "assertion".to_string(),
+                source_id: manifest.source.source_id.clone(),
+                extraction_id: candidate.extraction_record_id.clone(),
+                status: candidate.lifecycle_status.clone(),
+                proposal_id: None,
+                confidence: candidate.confidence,
+            })?;
+        }
+        for candidate in &manifest.source.candidate_relationships {
+            self.store.save_candidate(&CandidateRecord {
+                candidate_id: candidate.candidate_relationship_id.clone(),
+                kind: "relationship".to_string(),
+                source_id: manifest.source.source_id.clone(),
+                extraction_id: candidate.extraction_record_id.clone(),
+                status: candidate.lifecycle_status.clone(),
+                proposal_id: None,
+                confidence: candidate.confidence,
+            })?;
+        }
+        self.store
+            .upsert_search_document(&source_search_document(manifest))?;
+        Ok(())
+    }
+
+    /// Indexes every Relationship Record of the Knowledge Base.
+    fn index_relationship_records(&self) -> Result<(), ConfigError> {
+        self.store.clear_relationship_projections()?;
+        for relationship in
+            crate::relationships::list_relationship_documents(&self.repository)?.records
+        {
+            self.store.save_relationship(&relationship)?;
+        }
+        Ok(())
     }
 
     /// Rebuilds the proposal projection from the authoritative proposal records.

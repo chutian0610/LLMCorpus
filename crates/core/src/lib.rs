@@ -10,6 +10,8 @@ pub mod markdown;
 pub mod proposal_index;
 pub mod proposals;
 pub mod reading;
+pub mod relationship_index;
+pub mod relationships;
 pub mod repo;
 pub mod runtime;
 pub mod search;
@@ -41,13 +43,20 @@ pub use ingestion::{RawIngestionReport, RawIngestionService};
 pub use knowledge_index::{KnowledgeIndex, RebuildReport};
 pub use proposals::{
     ApplicationResult, ApplyFault, AssertionRecord, CandidatePromotionRequest, CandidateRecord,
-    HumanEditRequest, ObjectRecord, ProposalApplication, ProposalApplicationOutcome,
-    ProposalDocument, ProposalError, ProposalFrontmatter, ProposalKind, ProposalRecord,
-    ProposalService, ProposalStatus, ProposalTarget, ProposalView,
+    CandidateRelationshipPromotionRequest, HumanEditRequest, ObjectRecord, ProposalApplication,
+    ProposalApplicationOutcome, ProposalDocument, ProposalError, ProposalFrontmatter, ProposalKind,
+    ProposalRecord, ProposalService, ProposalStatus, ProposalTarget, ProposalView,
 };
 pub use reading::{
-    AssertionView, ChunkLineage, ChunkView, CitationAnchor, ObjectView, PageView,
-    RawManifestSummary, ReadingService, SourceView,
+    AssertionView, CandidateRelationshipSummary, ChunkLineage, ChunkView, CitationAnchor,
+    ObjectView, PageView, RawManifestSummary, ReadingService, SourceView,
+};
+pub use relationships::{
+    DEFAULT_GRAPH_DEPTH, DEFAULT_GRAPH_STATUSES, GRAPH_NODE_LIMIT, GraphEdge, GraphNode,
+    GraphRequest, GraphView, NavigationLink, RELATIONSHIP_ID_PREFIX, RELATIONSHIP_STATUSES,
+    RelationshipRecord, SOURCE_RELATION_TYPES, WIKI_RELATION_TYPES, build_graph,
+    list_relationship_documents, parse_relationship, relation_vocabulary, relationship_path,
+    render_relationship, validate_relation_type,
 };
 pub use repo::{ConfigError, api_token_path, generate_api_token, initialize_repository};
 pub use runtime::{DaemonLock, RawOrigin, RawRecord, RuntimeStatus, RuntimeStore};

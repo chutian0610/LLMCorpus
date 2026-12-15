@@ -127,6 +127,25 @@ pub struct CandidateRelationshipView {
     pub citations: Vec<CitationAnchor>,
 }
 
+/// One Candidate Relationship with its Source lineage.
+#[derive(Debug, Clone, Serialize)]
+pub struct CandidateRelationshipSummary {
+    pub candidate_relationship_id: String,
+    /// The Stable ID of the first endpoint, a Wiki Page or a Source.
+    pub from_page_id: Option<String>,
+    /// The Stable ID of the second endpoint, a Wiki Page or a Source.
+    pub to_page_id: Option<String>,
+    pub from_page_title: String,
+    pub to_page_title: String,
+    pub relation_type: String,
+    pub confidence: f64,
+    pub lifecycle_status: String,
+    pub promoted_relationship_id: Option<String>,
+    pub citations: Vec<CitationAnchor>,
+    pub source_id: String,
+    pub extraction_record_id: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ChunkSummary {
     pub chunk_id: String,
@@ -326,6 +345,36 @@ impl ReadingService {
             chunks,
             updated_at: source.updated_at.clone(),
         }))
+    }
+
+    /// Lists every Candidate Relationship of the corpus with its Source lineage.
+    pub fn candidate_relationships(
+        &self,
+    ) -> Result<Vec<CandidateRelationshipSummary>, ConfigError> {
+        let mut summaries = Vec::new();
+        for manifest in source_documents(&self.repository)? {
+            for candidate in &manifest.source.candidate_relationships {
+                summaries.push(CandidateRelationshipSummary {
+                    candidate_relationship_id: candidate.candidate_relationship_id.clone(),
+                    from_page_id: candidate.from_page_id.clone(),
+                    to_page_id: candidate.to_page_id.clone(),
+                    from_page_title: candidate.from_page_title.clone(),
+                    to_page_title: candidate.to_page_title.clone(),
+                    relation_type: candidate.relation_type.clone(),
+                    confidence: candidate.confidence,
+                    lifecycle_status: candidate.lifecycle_status.clone(),
+                    promoted_relationship_id: candidate.promoted_relationship_id.clone(),
+                    citations: candidate
+                        .citations
+                        .iter()
+                        .map(|citation| self.citation_anchor(&citation.chunk_id))
+                        .collect(),
+                    source_id: manifest.source.source_id.clone(),
+                    extraction_record_id: manifest.source.extraction_record_id.clone(),
+                });
+            }
+        }
+        Ok(summaries)
     }
 
     /// Reads one governed object and dispatches to the matching read view.

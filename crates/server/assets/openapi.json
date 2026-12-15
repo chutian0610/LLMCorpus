@@ -479,6 +479,75 @@
           "500": {"$ref": "#/components/responses/InternalServerError"}
         }
       }
+    },
+    "/api/v1/candidate-relationships": {
+      "get": {
+        "operationId": "listCandidateRelationships",
+        "summary": "List the Candidate Relationships with their direction, endpoints, evidence, status, and Source lineage",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "The Candidate Relationships"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/relationships": {
+      "get": {
+        "operationId": "listRelationships",
+        "summary": "List the governed Relationship Records",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "The Relationship Records"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/graph": {
+      "get": {
+        "operationId": "getGraph",
+        "summary": "Return the bounded governed graph around one selected object",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {
+            "name": "root",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "maximum": 3, "default": 1}
+          },
+          {
+            "name": "statuses",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "max_sensitivity",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "node_limit",
+            "in": "query",
+            "required": false,
+            "schema": {"type": "integer", "maximum": 300, "default": 300}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The bounded governed graph"},
+          "400": {"description": "The graph request is not usable"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
     }
   },
   "components": {

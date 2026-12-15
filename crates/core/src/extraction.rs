@@ -18,25 +18,16 @@ use crate::{
     runtime::{RawRecord, RuntimeStore, TaskRecord},
 };
 
-pub const PROMPT_TEMPLATE_ID: &str = "source-extraction-v1";
-pub const PROMPT_SCHEMA_VERSION: &str = "source-extraction-schema-v1";
+pub const PROMPT_TEMPLATE_ID: &str = "source-extraction-v2";
+pub const PROMPT_SCHEMA_VERSION: &str = "source-extraction-schema-v2";
 pub const PROMPT_TEMPLATE: &str = r#"You are the local ingestion extractor for LLMCorpus.
 Return only one JSON object. Do not generate Stable IDs. Do not modify existing objects.
 The title, summary, key points, structure, and classifications must describe only the supplied chunks.
 Every candidate assertion and relationship must cite one of the supplied chunk references and reproduce its chunk_set_id, chunk_id, and content_sha256 exactly.
-Use relation_type only from: related, supports, contradicts, supersedes, duplicate_of, translates.
+Use relation_type only from: supports, refines, supersedes, contradicts, depends_on, related_to between Wiki Pages, and duplicate_of, version_of, translation_of, supersedes between Sources.
 Required JSON keys: title, source_reference, language, summary, key_points, structure, candidate_assertions, candidate_relationships, candidate_classifications.
 Candidate assertions require text, confidence from 0.0 to 1.0, classification, and citations.
 Candidate relationships require from_page_title, to_page_title, relation_type, confidence, and citations."#;
-
-const CONTROLLED_RELATION_TYPES: [&str; 6] = [
-    "related",
-    "supports",
-    "contradicts",
-    "supersedes",
-    "duplicate_of",
-    "translates",
-];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCompletionRequest {
@@ -165,6 +156,9 @@ pub struct CandidateRelationship {
     pub citations: Vec<CitationReference>,
     pub extraction_record_id: String,
     pub lifecycle_status: String,
+    /// The Relationship Record this candidate became after its approval.
+    #[serde(default)]
+    pub promoted_relationship_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -858,6 +852,7 @@ impl ExtractionService {
                     citations: candidate.citations.clone(),
                     extraction_record_id: context.extraction_id.to_string(),
                     lifecycle_status: "new".to_string(),
+                    promoted_relationship_id: None,
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;
@@ -1202,7 +1197,8 @@ fn validate_output(
     for relationship in &output.candidate_relationships {
         if relationship.from_page_title.trim().is_empty()
             || relationship.to_page_title.trim().is_empty()
-            || !CONTROLLED_RELATION_TYPES.contains(&relationship.relation_type.as_str())
+            || !crate::relationships::PROPOSABLE_RELATION_TYPES
+                .contains(&relationship.relation_type.as_str())
             || !(0.0..=1.0).contains(&relationship.confidence)
             || relationship.citations.is_empty()
         {
@@ -1314,18 +1310,7 @@ pub fn render_source_page(source: &SourceRecord) -> String {
         page.push_str("_None_\n");
     } else {
         for candidate in &source.candidate_relationships {
-            page.push_str(&format!(
-                "- `{}`: {} → {} ({}, confidence {:.2}, lifecycle {})\n",
-                candidate.candidate_relationship_id,
-                render_page_endpoint(
-                    candidate.from_page_id.as_deref(),
-                    &candidate.from_page_title
-                ),
-                render_page_endpoint(candidate.to_page_id.as_deref(), &candidate.to_page_title),
-                candidate.relation_type,
-                candidate.confidence,
-                candidate.lifecycle_status
-            ));
+            page.push_str(&render_candidate_relationship(candidate));
         }
     }
     page.push_str("\n## Related Wiki Pages\n");
@@ -1354,6 +1339,26 @@ fn render_page_endpoint(page_id: Option<&str>, title: &str) -> String {
         Some(page_id) => format!("`{page_id}` ({title})"),
         None => format!("{title} (unresolved)"),
     }
+}
+
+fn render_candidate_relationship(candidate: &CandidateRelationship) -> String {
+    let mut line = format!(
+        "- `{}`: {} → {} ({}, confidence {:.2}, lifecycle {}",
+        candidate.candidate_relationship_id,
+        render_page_endpoint(
+            candidate.from_page_id.as_deref(),
+            &candidate.from_page_title
+        ),
+        render_page_endpoint(candidate.to_page_id.as_deref(), &candidate.to_page_title),
+        candidate.relation_type,
+        candidate.confidence,
+        candidate.lifecycle_status
+    );
+    if let Some(relationship_id) = &candidate.promoted_relationship_id {
+        line.push_str(&format!(", relationship `{relationship_id}`"));
+    }
+    line.push_str(")\n");
+    line
 }
 
 pub fn parse_source_manifest(content: &str) -> Result<SourceManifest, ConfigError> {

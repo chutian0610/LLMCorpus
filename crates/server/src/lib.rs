@@ -9,9 +9,10 @@ use axum::{
 use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
-    CandidatePromotionRequest, Config, ExtractionService, HumanEditService, KnowledgeIndex,
-    OpenAiCompatibleModelClient, ProposalError, ProposalKind, ProposalService, ProposalStatus,
-    RawIngestionService, ReadingService, RuntimeStore, SearchQuery, Sensitivity,
+    CandidatePromotionRequest, CandidateRelationshipPromotionRequest, Config, ExtractionService,
+    GraphRequest, HumanEditService, KnowledgeIndex, OpenAiCompatibleModelClient, ProposalError,
+    ProposalKind, ProposalService, ProposalStatus, RawIngestionService, ReadingService,
+    RuntimeStore, SearchQuery, Sensitivity, build_graph,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -26,6 +27,7 @@ pub const FRONTEND_ASSETS: include_dir::Dir<'static> =
 pub struct AppState {
     config: Config,
     token: String,
+    repository: PathBuf,
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
     extraction: Arc<ExtractionService>,
@@ -56,7 +58,8 @@ pub struct ProposalFilter {
 #[derive(Debug, Deserialize)]
 pub struct CreateProposalRequest {
     pub kind: String,
-    pub candidate_id: String,
+    pub candidate_id: Option<String>,
+    pub candidate_relationship_id: Option<String>,
     pub target_page_id: Option<String>,
     pub new_page_title: Option<String>,
     pub reason: Option<String>,
@@ -77,6 +80,23 @@ pub struct RejectProposalRequest {
 #[derive(Debug, Default, Deserialize)]
 pub struct ScanEditsRequest {
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct GraphParameters {
+    pub root: Option<String>,
+    pub page_id: Option<String>,
+    pub depth: Option<usize>,
+    pub statuses: Option<String>,
+    pub max_sensitivity: Option<String>,
+    pub node_limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRelationshipProposalRequest {
+    pub candidate_relationship_id: String,
+    pub reason: Option<String>,
+    pub actor: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -158,6 +178,7 @@ pub fn create_router_with_extraction(
     let state = AppState {
         config,
         token: token.into(),
+        repository: repository.clone(),
         store,
         ingestion,
         extraction,
@@ -203,6 +224,12 @@ pub fn create_router_with_extraction(
         .route("/api/v1/edits/scan", post(scan_edits))
         .route("/api/v1/quarantine", get(quarantine))
         .route("/api/v1/quarantine/{quarantine_id}", get(quarantine_entry))
+        .route(
+            "/api/v1/candidate-relationships",
+            get(candidate_relationships),
+        )
+        .route("/api/v1/relationships", get(relationships))
+        .route("/api/v1/graph", get(graph))
         .route("/api/v1/openapi.json", get(openapi))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -574,10 +601,120 @@ async fn quarantine_entry(
     }
 }
 
+async fn candidate_relationships(State(state): State<AppState>) -> Response {
+    match state.reading.candidate_relationships() {
+        Ok(candidates) => envelope(
+            json!({ "data": candidates, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "CANDIDATE_RELATIONSHIPS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn relationships(State(state): State<AppState>) -> Response {
+    match state.store.list_relationships() {
+        Ok(records) => envelope(
+            json!({ "data": records, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "RELATIONSHIPS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn graph(
+    State(state): State<AppState>,
+    Query(parameters): Query<GraphParameters>,
+) -> Response {
+    let Some(root) = parameters
+        .root
+        .clone()
+        .or_else(|| parameters.page_id.clone())
+        .filter(|root| !root.trim().is_empty())
+    else {
+        return error_response(
+            "GRAPH_ROOT_REQUIRED",
+            "the graph needs a root object id",
+            StatusCode::BAD_REQUEST,
+        );
+    };
+    let max_sensitivity = match parameters.max_sensitivity.as_deref() {
+        Some(value) => match parse_sensitivity(value) {
+            Ok(sensitivity) => sensitivity,
+            Err(unknown) => {
+                return error_response(
+                    "INVALID_SENSITIVITY",
+                    &format!("unknown sensitivity: {unknown}"),
+                    StatusCode::BAD_REQUEST,
+                );
+            }
+        },
+        None => state.config.sensitivity.max_searchable,
+    };
+    let mut request = GraphRequest::new(root, max_sensitivity);
+    if let Some(depth) = parameters.depth {
+        request.depth = depth.min(3);
+    }
+    if let Some(statuses) = &parameters.statuses {
+        request.statuses = statuses
+            .split(',')
+            .map(|status| status.trim().to_string())
+            .filter(|status| !status.is_empty())
+            .collect();
+    }
+    if let Some(node_limit) = parameters.node_limit {
+        request.node_limit = node_limit.clamp(1, llmcorpus_core::GRAPH_NODE_LIMIT);
+    }
+    match build_graph(&state.store, &state.repository, &request) {
+        Ok(graph) => envelope(
+            json!({ "data": graph, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "GRAPH_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
 async fn create_proposal(
     State(state): State<AppState>,
     Json(request): Json<CreateProposalRequest>,
 ) -> Response {
+    if request.kind == ProposalKind::CandidateRelationshipPromotion.as_str() {
+        let Some(candidate_relationship_id) = request.candidate_relationship_id.clone() else {
+            return error_response(
+                "CANDIDATE_RELATIONSHIP_REQUIRED",
+                "a relationship promotion needs a candidate_relationship_id",
+                StatusCode::BAD_REQUEST,
+            );
+        };
+        let result = state.proposals.create_candidate_relationship_promotion(
+            CandidateRelationshipPromotionRequest {
+                candidate_relationship_id,
+                reason: request.reason.clone(),
+                actor: request
+                    .actor
+                    .clone()
+                    .unwrap_or_else(|| "local-user".to_string()),
+            },
+        );
+        return match result {
+            Ok(proposal) => envelope(
+                json!({ "data": proposal, "error": Value::Null }),
+                StatusCode::CREATED,
+            ),
+            Err(error) => proposal_error(&error),
+        };
+    }
     if request.kind != ProposalKind::CandidateAssertionPromotion.as_str() {
         return error_response(
             "UNSUPPORTED_PROPOSAL_KIND",
@@ -585,10 +722,17 @@ async fn create_proposal(
             StatusCode::BAD_REQUEST,
         );
     }
+    let Some(candidate_id) = request.candidate_id.clone() else {
+        return error_response(
+            "CANDIDATE_REQUIRED",
+            "a candidate promotion needs a candidate_id",
+            StatusCode::BAD_REQUEST,
+        );
+    };
     let result = state
         .proposals
         .create_candidate_promotion(CandidatePromotionRequest {
-            candidate_id: request.candidate_id.clone(),
+            candidate_id,
             target_page_id: request.target_page_id.clone(),
             new_page_title: request.new_page_title.clone(),
             reason: request.reason.clone(),
@@ -656,16 +800,16 @@ async fn search(
         );
     }
     let max_sensitivity = match parameters.max_sensitivity.as_deref() {
-        Some("local-only") => Sensitivity::LocalOnly,
-        Some("private") => Sensitivity::Private,
-        Some("public") => Sensitivity::Public,
-        Some(value) => {
-            return error_response(
-                "INVALID_SENSITIVITY",
-                &format!("unknown sensitivity: {value}"),
-                StatusCode::BAD_REQUEST,
-            );
-        }
+        Some(value) => match parse_sensitivity(value) {
+            Ok(sensitivity) => sensitivity,
+            Err(unknown) => {
+                return error_response(
+                    "INVALID_SENSITIVITY",
+                    &format!("unknown sensitivity: {unknown}"),
+                    StatusCode::BAD_REQUEST,
+                );
+            }
+        },
         None => state.config.sensitivity.max_searchable,
     };
     let mut query = SearchQuery::new(parameters.q.clone(), max_sensitivity);
@@ -866,6 +1010,16 @@ fn unauthorized() -> Response {
     )
 }
 
+/// Reads one sensitivity class from a request parameter.
+fn parse_sensitivity(value: &str) -> Result<Sensitivity, String> {
+    match value {
+        "local-only" => Ok(Sensitivity::LocalOnly),
+        "private" => Ok(Sensitivity::Private),
+        "public" => Ok(Sensitivity::Public),
+        value => Err(value.to_string()),
+    }
+}
+
 fn error_response(code: &str, message: &str, status: StatusCode) -> Response {
     let payload = json!({
         "data": Value::Null,
@@ -885,6 +1039,11 @@ fn proposal_error(error: &ProposalError) -> Response {
             "CANDIDATE_NOT_FOUND",
             &error.to_string(),
             StatusCode::NOT_FOUND,
+        ),
+        ProposalError::CandidateRelationship { .. } => error_response(
+            "CANDIDATE_RELATIONSHIP_INVALID",
+            &error.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
         ),
         ProposalError::Invalid { .. } => {
             let payload = json!({

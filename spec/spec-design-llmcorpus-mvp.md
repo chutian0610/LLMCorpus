@@ -736,6 +736,8 @@ MVP endpoints:
 | `GET` | `/api/v1/assertions/{assertion_id}` | Read Assertion and evidence links |
 | `GET` | `/api/v1/chunks/{chunk_id}` | Inspect Chunk and lineage |
 | `GET` | `/api/v1/graph` | Expand governed graph from page or area |
+| `GET` | `/api/v1/candidate-relationships` | List Candidate Relationships with direction, endpoints, evidence, status, and Source lineage |
+| `GET` | `/api/v1/relationships` | List the governed Relationship Records |
 | `GET` | `/api/v1/proposals` | List Proposals by status and kind |
 | `GET` | `/api/v1/proposals/{proposal_id}` | Read Proposal and validation result |
 | `POST` | `/api/v1/proposals/{proposal_id}/approve` | Revalidate and atomically apply |

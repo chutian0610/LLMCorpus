@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FormEvent, useState } from "react";
+import cytoscape from "cytoscape";
+import { FormEvent, useEffect, useRef, useState } from "react";
 
 import "./styles.css";
 
@@ -56,7 +57,7 @@ type CandidateAssertion = {
   lifecycle_status: string;
 };
 
-type CandidateRelationship = {
+type CandidateRelationshipSummary = {
   candidate_relationship_id: string;
   from_page_id: string | null;
   to_page_id: string | null;
@@ -64,9 +65,47 @@ type CandidateRelationship = {
   to_page_title: string;
   relation_type: string;
   confidence: number;
-  citations: CitationReference[];
+  citations: CitationAnchor[];
   extraction_record_id: string;
   lifecycle_status: string;
+  promoted_relationship_id: string | null;
+  source_id: string;
+};
+
+type GraphNode = {
+  object_id: string;
+  object_type: string;
+  title: string;
+  status: string;
+  sensitivity: string;
+  depth: number;
+};
+
+type GraphEdge = {
+  relationship_id: string;
+  from_id: string;
+  to_id: string;
+  relationship_type: string;
+  status: string;
+  evidence_chunk_ids: string[];
+  depth: number;
+};
+
+type NavigationLink = {
+  from_object_id: string;
+  to_object_id: string;
+  to_title: string;
+};
+
+type GraphView = {
+  root: string;
+  depth: number;
+  node_limit: number;
+  capped: boolean;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  navigation_links: NavigationLink[];
+  diagnostics: string[];
 };
 
 type SourceRecord = {
@@ -82,7 +121,7 @@ type SourceRecord = {
   key_points: string[];
   structure: string;
   candidate_assertions: CandidateAssertion[];
-  candidate_relationships: CandidateRelationship[];
+  candidate_relationships: CandidateRelationshipSummary[];
   candidate_classifications: string[];
 };
 
@@ -297,6 +336,105 @@ type ApiEnvelope<T> = {
   error: { code: string; message: string } | null;
 };
 
+const GRAPH_WIDTH = 660;
+const GRAPH_HEIGHT = 420;
+
+const PROMOTABLE_RELATIONSHIP_STATUSES = ["new", "validated", "proposed"];
+
+function GraphCanvas({ graph }: { graph: GraphView }) {
+  const container = useRef<HTMLDivElement | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (!container.current) {
+      return;
+    }
+    setFailure(null);
+    let instance: cytoscape.Core | null = null;
+    try {
+      instance = cytoscape({
+        container: container.current,
+        elements: [
+          ...graph.nodes.map((node) => ({
+            data: {
+              id: node.object_id,
+              label: node.title,
+              root: node.object_id === graph.root ? 1 : 0,
+            },
+          })),
+          ...graph.edges.map((edge) => ({
+            data: {
+              id: edge.relationship_id,
+              source: edge.from_id,
+              target: edge.to_id,
+              label: edge.relationship_type,
+            },
+          })),
+        ],
+        layout: {
+          name: "breadthfirst",
+          directed: true,
+          roots: [graph.root],
+          padding: 24,
+        },
+        style: [
+          {
+            selector: "node",
+            style: {
+              "background-color": "#dde6f0",
+              "border-color": "#33557f",
+              "border-width": 1.5,
+              label: "data(label)",
+              "font-size": 9,
+              "text-valign": "bottom",
+              "text-margin-y": 4,
+              width: 26,
+              height: 26,
+            },
+          },
+          {
+            selector: "node[root = 1]",
+            style: {
+              "background-color": "#33557f",
+              color: "#ffffff",
+              width: 38,
+              height: 38,
+            },
+          },
+          {
+            selector: "edge",
+            style: {
+              "curve-style": "bezier",
+              "line-color": "#8899aa",
+              "target-arrow-color": "#8899aa",
+              "target-arrow-shape": "triangle",
+              label: "data(label)",
+              "font-size": 8,
+              "text-rotation": "autorotate",
+              width: 1.5,
+            },
+          },
+        ],
+      });
+    } catch (error) {
+      setFailure(String(error));
+    }
+    return () => instance?.destroy();
+  }, [graph]);
+  return (
+    <div>
+      {failure ? (
+        <p role="alert">{`The graph canvas is unavailable: ${failure}`}</p>
+      ) : null}
+      <div
+        aria-label="The governed knowledge graph"
+        ref={container}
+        role="img"
+        style={{ height: GRAPH_HEIGHT, width: GRAPH_WIDTH }}
+      />
+    </div>
+  );
+}
+
 async function fetchEnvelope<T>(
   path: string,
   token: string,
@@ -329,6 +467,8 @@ export default function App() {
     kind: "page" | "assertion" | "source" | "chunk";
     id: string;
   } | null>(null);
+  const [graphRoot, setGraphRoot] = useState("");
+  const [submittedGraphRoot, setSubmittedGraphRoot] = useState("");
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
@@ -438,6 +578,30 @@ export default function App() {
     queryKey: ["quarantine", submittedToken],
     retry: false,
   });
+  const candidateRelationshipsQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<CandidateRelationshipSummary[]> => {
+      const payload = await fetchEnvelope<CandidateRelationshipSummary[]>(
+        "/api/v1/candidate-relationships",
+        submittedToken,
+      );
+      return payload.data ?? [];
+    },
+    queryKey: ["candidate-relationships", submittedToken],
+    retry: false,
+  });
+  const graphQuery = useQuery({
+    enabled: submittedToken.length > 0 && submittedGraphRoot.length > 0,
+    queryFn: async (): Promise<GraphView | null> => {
+      const payload = await fetchEnvelope<GraphView>(
+        `/api/v1/graph?root=${encodeURIComponent(submittedGraphRoot)}`,
+        submittedToken,
+      );
+      return payload.data;
+    },
+    queryKey: ["graph", submittedToken, submittedGraphRoot],
+    retry: false,
+  });
 
   const searchQuery = useQuery({
     enabled: submittedSearch.length > 0 && submittedToken.length > 0,
@@ -539,6 +703,22 @@ export default function App() {
       await queryClient.invalidateQueries({ queryKey: ["quarantine"] });
       await queryClient.invalidateQueries({ queryKey: ["proposals"] });
     },
+  });
+  const createRelationshipProposalMutation = useMutation({
+    mutationFn: async (candidateRelationshipId: string) => {
+      const payload = await fetchEnvelope<Proposal>(
+        "/api/v1/proposals",
+        submittedToken,
+        "POST",
+        {
+          kind: "candidate_relationship_promotion",
+          candidate_relationship_id: candidateRelationshipId,
+          reason: "Promote this candidate relationship into the governed graph.",
+        },
+      );
+      return payload.data;
+    },
+    onSuccess: refreshKnowledge,
   });
 
   function connect(event: FormEvent<HTMLFormElement>) {
@@ -728,14 +908,25 @@ export default function App() {
             <span>{`Lifecycle ${group.lifecycle_status}`}</span>
             <span>{`Sensitivity ${group.sensitivity}`}</span>
             {group.page_id ? (
-              <button
-                onClick={() =>
-                  setSelectedObject({ kind: "page", id: group.page_id as string })
-                }
-                type="button"
-              >
-                Open page
-              </button>
+              <>
+                <button
+                  onClick={() =>
+                    setSelectedObject({ kind: "page", id: group.page_id as string })
+                  }
+                  type="button"
+                >
+                  Open page
+                </button>
+                <button
+                  onClick={() => {
+                    setGraphRoot(group.page_id as string);
+                    setSubmittedGraphRoot(group.page_id as string);
+                  }}
+                  type="button"
+                >
+                  Show graph
+                </button>
+              </>
             ) : null}
             {group.hits.map((hit) => (
               <div key={hit.object_id}>
@@ -779,6 +970,16 @@ export default function App() {
             <span>{(readQuery.data as PageView).page_id}</span>
             <span>{`Lifecycle ${(readQuery.data as PageView).status}`}</span>
             <span>{`Sensitivity ${(readQuery.data as PageView).sensitivity}`}</span>
+            <button
+              onClick={() => {
+                const pageId = (readQuery.data as PageView).page_id;
+                setGraphRoot(pageId);
+                setSubmittedGraphRoot(pageId);
+              }}
+              type="button"
+            >
+              Show graph
+            </button>
             <p>{(readQuery.data as PageView).summary}</p>
             <h4>Assertions</h4>
             {(readQuery.data as PageView).assertions.map((assertion) => (
@@ -904,6 +1105,95 @@ export default function App() {
               </div>
             ))}
           </article>
+        ) : null}
+      </section>
+      <section>
+        <h2>Candidate relationships</h2>
+        {candidateRelationshipsQuery.isError ? (
+          <pre role="alert">{String(candidateRelationshipsQuery.error)}</pre>
+        ) : null}
+        {candidateRelationshipsQuery.data?.length === 0 ? (
+          <p>No candidate relationships</p>
+        ) : null}
+        {candidateRelationshipsQuery.data?.map((candidate) => (
+          <article key={candidate.candidate_relationship_id}>
+            <h3>{candidate.candidate_relationship_id}</h3>
+            <span>
+              {`${candidate.from_page_title} -> ${candidate.to_page_title}`}
+            </span>
+            <span>{`From ${candidate.from_page_id ?? "unresolved"}`}</span>
+            <span>{`To ${candidate.to_page_id ?? "unresolved"}`}</span>
+            <span>{`Type ${candidate.relation_type}`}</span>
+            <span>{`Confidence ${candidate.confidence.toFixed(2)}`}</span>
+            <span>{`Status ${candidate.lifecycle_status}`}</span>
+            <span>{`Source ${candidate.source_id}`}</span>
+            <span>{`Extraction ${candidate.extraction_record_id}`}</span>
+            <span>{`Relationship ${candidate.promoted_relationship_id ?? "none"}`}</span>
+            {candidate.citations.map((citation) => (
+              <span key={citation.chunk_id}>
+                {`Evidence ${citation.chunk_id}`}
+              </span>
+            ))}
+            {PROMOTABLE_RELATIONSHIP_STATUSES.includes(
+              candidate.lifecycle_status,
+            ) ? (
+              <button
+                onClick={() =>
+                  createRelationshipProposalMutation.mutate(
+                    candidate.candidate_relationship_id,
+                  )
+                }
+                type="button"
+              >
+                Promote relationship
+              </button>
+            ) : null}
+          </article>
+        ))}
+      </section>
+      <section>
+        <h2>Knowledge graph</h2>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            setSubmittedGraphRoot(graphRoot.trim());
+          }}
+        >
+          <label htmlFor="graph-root">Root page id</label>
+          <input
+            id="graph-root"
+            onChange={(event) => setGraphRoot(event.target.value)}
+            type="text"
+            value={graphRoot}
+          />
+          <button type="submit">Load graph</button>
+        </form>
+        {graphQuery.isError ? (
+          <pre role="alert">{String(graphQuery.error)}</pre>
+        ) : null}
+        {graphQuery.data ? (
+          <div>
+            <span>{`Root ${graphQuery.data.root}`}</span>
+            <span>{`Depth ${graphQuery.data.depth}`}</span>
+            <span>{`Nodes ${graphQuery.data.nodes.length}`}</span>
+            <span>{`Edges ${graphQuery.data.edges.length}`}</span>
+            <span>{`Node limit ${graphQuery.data.node_limit}`}</span>
+            <span>{graphQuery.data.capped ? "Capped yes" : "Capped no"}</span>
+            <span>
+              {`Navigation links ${graphQuery.data.navigation_links.length}`}
+            </span>
+            {graphQuery.data.diagnostics.map((diagnostic) => (
+              <span key={diagnostic}>{`Diagnostic ${diagnostic}`}</span>
+            ))}
+            <ul>
+              {graphQuery.data.edges.map((edge) => (
+                <li key={edge.relationship_id}>
+                  {`${edge.from_id} -> ${edge.to_id} (${edge.relationship_type}, ${edge.status})`}
+                </li>
+              ))}
+            </ul>
+            <GraphCanvas graph={graphQuery.data} />
+          </div>
         ) : null}
       </section>
       <section>

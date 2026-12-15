@@ -49,7 +49,7 @@ impl IngestionModelClient for TestModelClient {
             "candidate_relationships": [{
                 "from_page_title": "Example Evidence",
                 "to_page_title": "Related Topic",
-                "relation_type": "related",
+                "relation_type": "related_to",
                 "confidence": 0.6,
                 "citations": [citation]
             }],
@@ -217,7 +217,7 @@ async fn source_and_extraction_records_are_inspectable() {
     assert_eq!(detail["data"]["source"]["summary"], "Governed summary.");
     assert_eq!(
         detail["data"]["extraction_record"]["prompt_template_id"],
-        "source-extraction-v1"
+        "source-extraction-v2"
     );
     assert_eq!(
         detail["data"]["extraction_record"]["input_chunks"][0]["chunk_id"],
