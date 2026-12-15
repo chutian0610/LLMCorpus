@@ -1,0 +1,115 @@
+crates/core/src/search.rs
+  s_3564afdd08eb7f::t_c3832d93cb7290 8,119,121-126,128-161,184,216,235-239,241,518
+  s_3564afdd08eb7f::t_623fb3aeba278b 215,273
+  s_3564afdd08eb7f::t_cdc9bb6294ffce 261,269-272,276-296,309-324
+  s_3564afdd08eb7f::t_b117365a3df319 103-110,114-118,127
+  s_3564afdd08eb7f::t_d84313d0fe55f9 185,259-260
+  s_3564afdd08eb7f::t_d072d3a611f6a7 120
+crates/core/src/wiki.rs
+  s_3564afdd08eb7f::t_2285befb767da0 107-128
+frontend/dist/index.html
+  s_3564afdd08eb7f::t_8ac59c4cacbc4a 7
+crates/server/tests/search_api.rs
+  s_3564afdd08eb7f::t_623fb3aeba278b 328-334,361-368
+  s_3564afdd08eb7f::t_f55b64b3b22606 342
+  s_3564afdd08eb7f::t_964f0aff385980 1,211,319-327,335-341,343-360
+  s_3564afdd08eb7f::t_b4ce400199bc23 105
+  s_3564afdd08eb7f::t_629901621a870c 369-370
+crates/core/src/runtime.rs
+  s_3564afdd08eb7f::t_f8b6bb4a3da1b4 20,307
+crates/core/src/config.rs
+  s_3564afdd08eb7f::t_914a39d9edf699 71-80
+  s_3564afdd08eb7f::t_68ac322b2f49ca 81-98,113,408
+crates/core/src/knowledge_index.rs
+  s_3564afdd08eb7f::t_33095977cfa0db 216
+  s_3564afdd08eb7f::t_2285befb767da0 1,6,8,11,13-14,276
+  s_3564afdd08eb7f::t_ea04335578d9d1 84,110-111,153,236-240,252,261
+  s_3564afdd08eb7f::t_22b57ae175e7f3 159,164-194
+  s_3564afdd08eb7f::t_809d372ef46b3a 195-196
+crates/core/src/proposals.rs
+  s_3564afdd08eb7f::t_696c8f00a168c5 556,676,847,974,1025,1061
+  s_3564afdd08eb7f::t_623fb3aeba278b 860
+  s_3564afdd08eb7f::t_3e63322883965b 21,23-24,846,861-862,1318
+  s_3564afdd08eb7f::t_22b57ae175e7f3 1524-1525
+crates/core/src/proposal_index.rs
+  s_3564afdd08eb7f::t_22b57ae175e7f3 15
+crates/core/src/extraction.rs
+  s_3564afdd08eb7f::t_f8b6bb4a3da1b4 15,1049-1050
+  s_3564afdd08eb7f::t_048d670fe22188 173-175,866
+  s_3564afdd08eb7f::t_426ad777cfc7e1 897-898,910-911,928-929,939,952,964
+crates/server/assets/openapi.json
+  s_3564afdd08eb7f::t_ad5e1bd5fa6e76 122,216
+frontend/src/App.tsx
+  s_3564afdd08eb7f::t_f4b9cab578226a 789
+  s_3564afdd08eb7f::t_9abf59846691cb 225-257,292,407-409,416-423,736-746,750-788,790-802,813-825
+crates/server/src/lib.rs
+  s_3564afdd08eb7f::t_d566abd551ae20 617
+  s_3564afdd08eb7f::t_322d533d93ac6c 345
+  s_3564afdd08eb7f::t_4cda94d82fdd89 614-616
+crates/core/src/reading.rs
+  s_3564afdd08eb7f::t_1e93ca0a6b9856 9,11,101,118-129,274-291,324,502
+  s_3564afdd08eb7f::t_b5b05bf32d80d0 338-402,404-406
+frontend/dist/assets/index-BlHFezEC.js
+  s_3564afdd08eb7f::t_8ac59c4cacbc4a 1-9
+crates/core/src/chunks.rs
+  s_3564afdd08eb7f::t_914a39d9edf699 265-266
+docs/adr/0031-search-index-and-citation-aware-read-views.md
+  s_3564afdd08eb7f::t_623fb3aeba278b 4-5,8-16,21-22,29-30,33-40
+crates/core/src/repo.rs
+  s_3564afdd08eb7f::t_914a39d9edf699 85-91
+crates/core/tests/search.rs
+  s_3564afdd08eb7f::t_153247ec1dd8b5 220-221,223,397
+  s_3564afdd08eb7f::t_b4ce400199bc23 80
+  s_3564afdd08eb7f::t_9bd4f89bbf66e4 164,338
+  s_3564afdd08eb7f::t_f45d1fdcefe781 196-197,207-211,222,224-226,236-241,253-257,262
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "dc7644a2492b605b3468737180120b644244ab6a",
+  "prompts": {},
+  "sessions": {
+    "s_3564afdd08eb7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27811-33d5-7181-b2c2-d6fd37178509",
+        "model": "minimax-cn/MiniMax-M3.1-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_048d670fe22188": 8,
+    "t_153247ec1dd8b5": 8,
+    "t_1e93ca0a6b9856": 8,
+    "t_2285befb767da0": 8,
+    "t_22b57ae175e7f3": 8,
+    "t_322d533d93ac6c": 8,
+    "t_33095977cfa0db": 8,
+    "t_3e63322883965b": 8,
+    "t_426ad777cfc7e1": 8,
+    "t_4cda94d82fdd89": 8,
+    "t_623fb3aeba278b": 8,
+    "t_68ac322b2f49ca": 8,
+    "t_696c8f00a168c5": 8,
+    "t_8ac59c4cacbc4a": 8,
+    "t_914a39d9edf699": 8,
+    "t_93467c1b10cde9": 8,
+    "t_964f0aff385980": 8,
+    "t_9abf59846691cb": 8,
+    "t_9bd4f89bbf66e4": 8,
+    "t_ad5e1bd5fa6e76": 8,
+    "t_b117365a3df319": 8,
+    "t_b4ce400199bc23": 8,
+    "t_b5b05bf32d80d0": 8,
+    "t_c3832d93cb7290": 8,
+    "t_cdc9bb6294ffce": 8,
+    "t_d566abd551ae20": 8,
+    "t_d84313d0fe55f9": 8,
+    "t_ea04335578d9d1": 8,
+    "t_f45d1fdcefe781": 8,
+    "t_f4b9cab578226a": 8,
+    "t_f55b64b3b22606": 8,
+    "t_f8b6bb4a3da1b4": 8
+  }
+}
