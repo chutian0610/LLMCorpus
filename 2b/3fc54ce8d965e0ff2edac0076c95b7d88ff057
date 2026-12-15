@@ -1,0 +1,138 @@
+frontend/src/search.test.tsx
+  s_3564afdd08eb7f::t_6f2fd1b49fa627 1-134
+crates/server/assets/openapi.json
+  s_3564afdd08eb7f::t_12e2f778b6d805 352-435
+crates/core/src/proposal_index.rs
+  s_3564afdd08eb7f::t_eba247927a8c09 197
+  s_3564afdd08eb7f::t_df4dd0e19dabc5 10-20
+  s_3564afdd08eb7f::t_2122515a2a5ae7 343-349
+crates/core/src/runtime.rs
+  s_3564afdd08eb7f::t_8dfbb67f636550 123,146,356
+  s_3564afdd08eb7f::t_91401cedcec955 15,124-145,230-231,235,282-283,287,295-296,299-309
+  s_3564afdd08eb7f::t_edc3f16f4db9f1 147
+crates/core/src/lib.rs
+  s_3564afdd08eb7f::t_2122515a2a5ae7 43-45,47,49
+  s_3564afdd08eb7f::t_7b00019d4cc5c8 14,48,50
+  s_3564afdd08eb7f::t_08fac53f4f7ab8 31
+  s_3564afdd08eb7f::t_0052d36c47935d 52-55
+  s_3564afdd08eb7f::t_d6d8c36857393b 11,42
+  s_3564afdd08eb7f::t_fe9b2c1e0fcf3c 7,35
+crates/server/tests/source_api.rs
+  s_3564afdd08eb7f::t_d641d897d53069 168
+frontend/src/App.tsx
+  s_3564afdd08eb7f::t_bc0ccb3c81b3c9 256-261,360-390,442-447,600-728
+  s_3564afdd08eb7f::t_1a9dac62119489 157-224
+crates/server/tests/search_api.rs
+  s_3564afdd08eb7f::t_4b7ecd8720149a 9-12,15
+  s_3564afdd08eb7f::t_2122515a2a5ae7 163,281-283,285-289
+  s_3564afdd08eb7f::t_5b5ce4c6ef10a9 1-8,13-14,16-162,164-279,290-371
+  s_3564afdd08eb7f::t_ece7f2ffc323dd 280,284
+crates/core/tests/search.rs
+  s_3564afdd08eb7f::t_a4591619e92088 39-40,51
+  s_3564afdd08eb7f::t_2122515a2a5ae7 145,172-176,202-205,279-282,365,368-374,381-384
+  s_3564afdd08eb7f::t_a61c08d718a291 1-38,41-50,52-144,146-171,177-201,221-228,245-255,257-278,283-364,366-367,375-380,385-406
+  s_3564afdd08eb7f::t_9868860c0b6d70 206-220,256
+  s_3564afdd08eb7f::t_d3f3808bf27805 229-244
+crates/core/src/proposals.rs
+  s_3564afdd08eb7f::t_eba247927a8c09 361,1638,1658
+  s_3564afdd08eb7f::t_9868860c0b6d70 893-897
+  s_3564afdd08eb7f::t_17c1433821abec 21,846,859-892,898-905
+  s_3564afdd08eb7f::t_4defa2f022b8fe 1321,1684
+  s_3564afdd08eb7f::t_b2a0bb31b179bc 906-908
+crates/server/src/main.rs
+  s_3564afdd08eb7f::t_83eaa648f5d04f 11-13
+  s_3564afdd08eb7f::t_c616d49c90ea62 201-203,211-214
+  s_3564afdd08eb7f::t_2122515a2a5ae7 215-218
+  s_3564afdd08eb7f::t_d641d897d53069 298
+crates/core/src/wiki.rs
+  s_3564afdd08eb7f::t_4defa2f022b8fe 40,176-178,255,268
+  s_3564afdd08eb7f::t_0b10ae4c6f2520 288
+crates/core/src/config.rs
+  s_3564afdd08eb7f::t_3da28b9cef3cce 79-85,380
+crates/server/src/lib.rs
+  s_3564afdd08eb7f::t_ba3786235eae80 12-14,120
+  s_3564afdd08eb7f::t_4f5eb44315b4ba 33-47,148-149
+  s_3564afdd08eb7f::t_d641d897d53069 131,138-140
+  s_3564afdd08eb7f::t_2122515a2a5ae7 614-617,681
+  s_3564afdd08eb7f::t_57239ee699b980 180-184,219,569-613,618-680,682-712
+  s_3564afdd08eb7f::t_26dc103403f570 713
+crates/server/tests/proposal_api.rs
+  s_3564afdd08eb7f::t_d641d897d53069 150
+docs/adr/0031-search-index-and-citation-aware-read-views.md
+  s_3564afdd08eb7f::t_a1342cd6efead9 1-29
+frontend/dist/assets/index-D4QR6R9F.js
+  s_3564afdd08eb7f::t_3feb7f8ef9fd52 1-9
+frontend/dist/index.html
+  s_3564afdd08eb7f::t_3feb7f8ef9fd52 7
+GLOSSARY.md
+  s_3564afdd08eb7f::t_a1342cd6efead9 95-102
+crates/server/tests/system_shell.rs
+  s_3564afdd08eb7f::t_bbd3453fda0d69 245-255
+crates/core/src/knowledge_index.rs
+  s_3564afdd08eb7f::t_ece7f2ffc323dd 134
+  s_3564afdd08eb7f::t_2122515a2a5ae7 95,153,204-207
+  s_3564afdd08eb7f::t_fe9b2c1e0fcf3c 1-62,71-74,76-94,96-133,135-152,154-174,179-203,208-286,296-317
+  s_3564afdd08eb7f::t_9868860c0b6d70 63-70,75,175-178,287-295
+crates/core/src/reading.rs
+  s_3564afdd08eb7f::t_d6d8c36857393b 1-361,378-400,405-415,419-549
+  s_3564afdd08eb7f::t_4b7ecd8720149a 401-404
+  s_3564afdd08eb7f::t_2122515a2a5ae7 362-377,416-418
+crates/core/src/search.rs
+  s_3564afdd08eb7f::t_3493d3426d4c50 1-72,74-189,192,194-195,197-198,200-201,203-359,361-371,373-393,395-405,407-473
+  s_3564afdd08eb7f::t_479f7f8e6b8661 73,190-191,193,196,199,202,360,372,394
+  s_3564afdd08eb7f::t_2122515a2a5ae7 406
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "2b3fc54ce8d965e0ff2edac0076c95b7d88ff057",
+  "prompts": {},
+  "sessions": {
+    "s_3564afdd08eb7f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27811-33d5-7181-b2c2-d6fd37178509",
+        "model": "minimax-cn/MiniMax-M3.1-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0052d36c47935d": 8,
+    "t_08fac53f4f7ab8": 8,
+    "t_0b10ae4c6f2520": 8,
+    "t_12e2f778b6d805": 8,
+    "t_17c1433821abec": 8,
+    "t_1a9dac62119489": 8,
+    "t_2122515a2a5ae7": 8,
+    "t_3493d3426d4c50": 8,
+    "t_3da28b9cef3cce": 8,
+    "t_3feb7f8ef9fd52": 8,
+    "t_479f7f8e6b8661": 8,
+    "t_4b7ecd8720149a": 8,
+    "t_4defa2f022b8fe": 8,
+    "t_4f5eb44315b4ba": 8,
+    "t_57239ee699b980": 8,
+    "t_5b5ce4c6ef10a9": 8,
+    "t_6f2fd1b49fa627": 8,
+    "t_7b00019d4cc5c8": 8,
+    "t_83eaa648f5d04f": 8,
+    "t_8dfbb67f636550": 8,
+    "t_91401cedcec955": 8,
+    "t_9868860c0b6d70": 8,
+    "t_a1342cd6efead9": 8,
+    "t_a4591619e92088": 8,
+    "t_a61c08d718a291": 8,
+    "t_ba3786235eae80": 8,
+    "t_bbd3453fda0d69": 8,
+    "t_bc0ccb3c81b3c9": 8,
+    "t_c616d49c90ea62": 8,
+    "t_d3f3808bf27805": 8,
+    "t_d641d897d53069": 8,
+    "t_d6d8c36857393b": 8,
+    "t_df4dd0e19dabc5": 8,
+    "t_eba247927a8c09": 8,
+    "t_ece7f2ffc323dd": 8,
+    "t_fe9b2c1e0fcf3c": 8
+  }
+}
