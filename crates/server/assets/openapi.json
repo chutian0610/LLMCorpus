@@ -1,0 +1,94 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "LLMCorpus API",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "health",
+        "responses": {"200": {"description": "Process readiness"}}
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "operationId": "getStatus",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {
+            "description": "System status",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/StatusEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {"type": "http", "scheme": "bearer"}
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Missing or invalid bearer token",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
+          }
+        }
+      }
+    },
+    "schemas": {
+      "StatusEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"$ref": "#/components/schemas/SystemStatus"},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "SystemStatus": {
+        "type": "object",
+        "required": ["schema_version", "daemon_id", "runtime_home", "index_ready", "repository", "task_queue", "git_sync", "webdav", "model", "api"],
+        "properties": {
+          "schema_version": {"type": "integer"},
+          "daemon_id": {"type": "string"},
+          "runtime_home": {"type": "string"},
+          "index_ready": {"type": "boolean"},
+          "repository": {"type": "string"},
+          "task_queue": {"type": "string"},
+          "git_sync": {"type": "string"},
+          "webdav": {"type": "string"},
+          "model": {"$ref": "#/components/schemas/ModelStatus"},
+          "api": {"type": "string"}
+        }
+      },
+      "ModelStatus": {
+        "type": "object",
+        "required": ["endpoint", "reachability"],
+        "properties": {
+          "endpoint": {"type": "string", "format": "uri"},
+          "reachability": {"type": "string"}
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["code", "message", "details"],
+        "properties": {
+          "code": {"type": "string"},
+          "message": {"type": "string"},
+          "details": {"type": "array", "items": {"type": "object"}}
+        }
+      },
+      "ErrorEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"type": "null", "nullable": true},
+          "error": {"$ref": "#/components/schemas/Error"}
+        }
+      }
+    }
+  }
+}
