@@ -392,11 +392,35 @@ impl RuntimeStore {
             .map_err(other_error)
     }
 
+    pub fn chunk_sets_for_raw(&self, raw_id: &str) -> Result<Vec<ChunkSetRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let mut statement = connection
+            .prepare("SELECT chunk_set_id, original_raw_id, readable_raw_id, algorithm, source_sha256, created_at, chunk_count FROM chunk_sets WHERE original_raw_id = ?1 ORDER BY created_at DESC, chunk_set_id DESC")
+            .map_err(other_error)?;
+        statement
+            .query_map([raw_id], map_chunk_set)
+            .map_err(other_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(other_error)
+    }
+
     pub fn list_chunks(&self) -> Result<Vec<ChunkRecord>, ConfigError> {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         let mut statement = connection.prepare("SELECT chunk_id, chunk_set_id, original_raw_id, readable_raw_id, ordinal, heading_path_json, byte_start, byte_end, content_sha256, text FROM chunks ORDER BY chunk_set_id, ordinal").map_err(other_error)?;
         statement
             .query_map([], map_chunk)
+            .map_err(other_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(other_error)
+    }
+
+    pub fn chunks_for_set(&self, chunk_set_id: &str) -> Result<Vec<ChunkRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let mut statement = connection
+            .prepare("SELECT chunk_id, chunk_set_id, original_raw_id, readable_raw_id, ordinal, heading_path_json, byte_start, byte_end, content_sha256, text FROM chunks WHERE chunk_set_id = ?1 ORDER BY ordinal")
+            .map_err(other_error)?;
+        statement
+            .query_map([chunk_set_id], map_chunk)
             .map_err(other_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(other_error)

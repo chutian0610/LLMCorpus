@@ -196,6 +196,72 @@
         }
       }
     }
+    ,
+    "/api/v1/sources": {
+      "get": {
+        "operationId": "listSources",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "Derived Source records"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    }
+    ,
+    "/api/v1/sources/{source_id}": {
+      "get": {
+        "operationId": "getSource",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "source_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Source candidates, status, and Extraction Record"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    }
+    ,
+    "/api/v1/extraction/run": {
+      "post": {
+        "operationId": "runExtraction",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "Extraction run report"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    }
+    ,
+    "/api/v1/extraction-records": {
+      "get": {
+        "operationId": "listExtractionRecords",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "Model extraction audit records"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    }
+    ,
+    "/api/v1/extraction-records/{extraction_id}": {
+      "get": {
+        "operationId": "getExtractionRecord",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "extraction_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Extraction Record"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    }
   },
   "components": {
     "securitySchemes": {

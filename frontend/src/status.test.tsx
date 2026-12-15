@@ -66,11 +66,78 @@ describe("system status", () => {
       }),
       { status: 200 },
     );
+    const sourcesResponse = new Response(
+      JSON.stringify({
+        data: [
+          {
+            source_id: "src_01EXAMPLEULID0000000000",
+            original_raw_id: "raw_01EXAMPLEULID0000000000",
+            readable_raw_id: "raw_01EXAMPLEULID0000000000",
+            chunk_set_id: "chunkset_01EXAMPLEULID000000000",
+            title: "Example Evidence",
+            lifecycle_status: "active",
+            extraction_status: "completed",
+            extraction_record_id: "ext_01EXAMPLEULID000000000000",
+            summary: "Governed source summary.",
+            key_points: ["A stable key point."],
+            structure: "One heading and paragraph.",
+            candidate_assertions: [
+              {
+                candidate_id: "cad_01EXAMPLEULID000000000000",
+                text: "The example contains evidence.",
+                confidence: 0.9,
+                classification: "claim",
+                citations: [
+                  {
+                    chunk_set_id: "chunkset_01EXAMPLEULID000000000",
+                    chunk_id: "chunk_01EXAMPLEULID0000000000",
+                    content_sha256:
+                      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  },
+                ],
+                extraction_record_id: "ext_01EXAMPLEULID000000000000",
+                lifecycle_status: "new",
+              },
+            ],
+            candidate_relationships: [],
+            candidate_classifications: ["technical-reference"],
+          },
+        ],
+        error: null,
+      }),
+      { status: 200 },
+    );
+    const extractionRecordsResponse = new Response(
+      JSON.stringify({
+        data: [
+          {
+            extraction_id: "ext_01EXAMPLEULID000000000000",
+            source_id: "src_01EXAMPLEULID0000000000",
+            raw_id: "raw_01EXAMPLEULID0000000000",
+            chunk_set_id: "chunkset_01EXAMPLEULID000000000",
+            model: "local-model",
+            prompt_template_id: "source-extraction-v1",
+            prompt_template_sha256:
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            input_chunks: [],
+            output_sha256:
+              "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            attempt_count: 1,
+            state: "completed",
+          },
+        ],
+        error: null,
+      }),
+      { status: 200 },
+    );
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/v1/raws")) return rawsResponse;
       if (url.endsWith("/api/v1/tasks")) return tasksResponse;
       if (url.endsWith("/api/v1/chunks")) return chunksResponse;
+      if (url.endsWith("/api/v1/sources")) return sourcesResponse;
+      if (url.endsWith("/api/v1/extraction-records"))
+        return extractionRecordsResponse;
       return statusResponse;
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -101,18 +168,32 @@ describe("system status", () => {
     expect(await screen.findByText("Chunks")).toBeVisible();
     expect(screen.getByText("chunk_01EXAMPLEULID0000000000")).toBeVisible();
     expect(
-      screen.getByText("Chunk Set chunkset_01EXAMPLEULID000000000"),
-    ).toBeVisible();
+      screen.getAllByText("Chunk Set chunkset_01EXAMPLEULID000000000").length,
+    ).toBeGreaterThan(0);
     expect(
-      screen.getByText("Original Raw raw_01EXAMPLEULID0000000000"),
-    ).toBeVisible();
+      screen.getAllByText("Original Raw raw_01EXAMPLEULID0000000000").length,
+    ).toBeGreaterThan(0);
     expect(
-      screen.getByText("Readable Raw raw_01EXAMPLEULID0000000000"),
-    ).toBeVisible();
+      screen.getAllByText("Readable Raw raw_01EXAMPLEULID0000000000").length,
+    ).toBeGreaterThan(0);
     expect(screen.getByText("Heading Example")).toBeVisible();
     expect(screen.getByText("Ordinal 1")).toBeVisible();
     expect(screen.getByText("Bytes 0–31")).toBeVisible();
     expect(screen.getByText("First evidence paragraph.")).toBeVisible();
     expect(screen.getByText("Task completed")).toBeVisible();
+    expect(await screen.findByText("Sources")).toBeVisible();
+    expect(screen.getByText("Example Evidence")).toBeVisible();
+    expect(screen.getByText("src_01EXAMPLEULID0000000000")).toBeVisible();
+    expect(screen.getByText("Extraction completed")).toBeVisible();
+    expect(screen.getByText("Governed source summary.")).toBeVisible();
+    expect(screen.getByText("A stable key point.")).toBeVisible();
+    expect(screen.getByText("Confidence 0.90")).toBeVisible();
+    expect(screen.getByText("Classification claim")).toBeVisible();
+    expect(screen.getByText("Evidence chunk_01EXAMPLEULID0000000000")).toBeVisible();
+    expect(screen.getByText("technical-reference")).toBeVisible();
+    expect(screen.getByText("Extraction records")).toBeVisible();
+    expect(screen.getByText("ext_01EXAMPLEULID000000000000")).toBeVisible();
+    expect(screen.getByText("State completed")).toBeVisible();
+    expect(screen.getByText("Attempts 1")).toBeVisible();
   });
 });

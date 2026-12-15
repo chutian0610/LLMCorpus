@@ -8,8 +8,8 @@ use std::{
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use llmcorpus_core::{
-    Config, DaemonLock, DisabledStorage, RawBlobStorage, RawIngestionService, RuntimeStore,
-    WebDavStorage, initialize_repository,
+    Config, DaemonLock, DisabledStorage, ExtractionService, OpenAiCompatibleModelClient,
+    RawBlobStorage, RawIngestionService, RuntimeStore, WebDavStorage, initialize_repository,
 };
 use serde_json::json;
 use url::Url;
@@ -187,7 +187,16 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                 store.clone(),
                 storage,
             );
+            let extraction = ExtractionService::new(
+                path.canonicalize()?,
+                config.clone(),
+                store.clone(),
+                Arc::new(OpenAiCompatibleModelClient::new(
+                    config.model.endpoint.clone(),
+                )),
+            );
             let report = ingestion.rebuild_index().await?;
+            extraction.reconcile_extraction_projections()?;
             let payload = json!({ "data": report, "error": null });
             if json {
                 println!("{payload}");
@@ -237,6 +246,14 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                 store.clone(),
                 storage.clone(),
             ));
+            let extraction = Arc::new(ExtractionService::new(
+                repository_path,
+                config.clone(),
+                store.clone(),
+                Arc::new(OpenAiCompatibleModelClient::new(
+                    config.model.endpoint.clone(),
+                )),
+            ));
             let background_interval = Duration::from_secs(
                 config
                     .tasks
@@ -245,6 +262,7 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                     .saturating_mul(2),
             );
             let background_ingestion = ingestion.clone();
+            let background_extraction = extraction.clone();
             tokio::spawn(async move {
                 let mut interval = tokio::time::interval(background_interval);
                 loop {
@@ -252,11 +270,16 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                     if let Err(error) = background_ingestion.run_once().await {
                         tracing::warn!("Raw ingestion scan failed: {error}");
                     }
+                    if let Err(error) = background_extraction.run_once().await {
+                        tracing::warn!("Source extraction failed: {error}");
+                    }
                 }
             });
             let bind = config.runtime.api_bind.get();
             let listener = tokio::net::TcpListener::bind(bind).await?;
-            let router = llmcorpus_server::create_router(config, token, store, ingestion);
+            let router = llmcorpus_server::create_router_with_extraction(
+                config, token, store, ingestion, extraction,
+            );
             tracing::info!("LLMCorpus listening on {bind}");
             axum::serve(listener, router)
                 .with_graceful_shutdown(async {

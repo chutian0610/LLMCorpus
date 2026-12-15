@@ -100,9 +100,8 @@ fn runtime_store_rejects_incompatible_schema() {
     let Err(error) = result else {
         panic!("expected incompatible schema to fail");
     };
-    assert!(
-        error
-            .to_string()
-            .contains("schema version 3 is incompatible")
-    );
+    assert!(error.to_string().contains(&format!(
+        "schema version {} is incompatible",
+        RUNTIME_SCHEMA_VERSION + 1
+    )));
 }

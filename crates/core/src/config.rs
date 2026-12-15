@@ -51,7 +51,7 @@ pub struct TasksConfig {
     pub backoff_max_seconds: u64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Sensitivity {
     LocalOnly,
@@ -64,6 +64,7 @@ pub enum Sensitivity {
 pub struct SensitivityConfig {
     pub default: Sensitivity,
     pub model_dispatch: Vec<Sensitivity>,
+    pub intercept_patterns: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -242,6 +243,16 @@ impl Config {
                 "task backoff base must not exceed maximum".into(),
             ));
         }
+        if self
+            .sensitivity
+            .intercept_patterns
+            .iter()
+            .any(|pattern| pattern.trim().is_empty())
+        {
+            return Err(ConfigError::Invalid(
+                "sensitivity.intercept_patterns must not contain empty values".into(),
+            ));
+        }
 
         if self.git_sync.enabled {
             if self.git_sync.remote.trim().is_empty() {
@@ -346,7 +357,8 @@ backoff_max_seconds = 300
 
 [sensitivity]
 default = "local-only"
-model_dispatch = ["public"]
+model_dispatch = ["local-only", "private", "public"]
+intercept_patterns = ["secret", "token", "credential", "private-path"]
 
 [git_sync]
 enabled = false

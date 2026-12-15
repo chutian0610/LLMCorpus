@@ -5,9 +5,11 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
-use llmcorpus_core::{Config, RawIngestionService, RuntimeStore};
+use llmcorpus_core::{
+    Config, ExtractionService, OpenAiCompatibleModelClient, RawIngestionService, RuntimeStore,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -23,6 +25,7 @@ pub struct AppState {
     token: String,
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
+    extraction: Arc<ExtractionService>,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,15 +50,35 @@ pub struct ModelStatus {
 
 pub fn create_router(
     config: Config,
+    repository: impl Into<PathBuf>,
     token: impl Into<String>,
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
+) -> Router {
+    let extraction = Arc::new(ExtractionService::new(
+        repository.into(),
+        config.clone(),
+        store.clone(),
+        Arc::new(OpenAiCompatibleModelClient::new(
+            config.model.endpoint.clone(),
+        )),
+    ));
+    create_router_with_extraction(config, token, store, ingestion, extraction)
+}
+
+pub fn create_router_with_extraction(
+    config: Config,
+    token: impl Into<String>,
+    store: RuntimeStore,
+    ingestion: Arc<RawIngestionService>,
+    extraction: Arc<ExtractionService>,
 ) -> Router {
     let state = AppState {
         config,
         token: token.into(),
         store,
         ingestion,
+        extraction,
     };
     Router::new()
         .route("/healthz", get(health))
@@ -68,6 +91,14 @@ pub fn create_router(
         .route("/api/v1/chunk-sets/{chunk_set_id}", get(chunk_set))
         .route("/api/v1/citations/validate", post(validate_citations))
         .route("/api/v1/tasks", get(tasks))
+        .route("/api/v1/sources", get(sources))
+        .route("/api/v1/sources/{source_id}", get(source))
+        .route("/api/v1/extraction/run", post(run_extraction))
+        .route("/api/v1/extraction-records", get(extraction_records))
+        .route(
+            "/api/v1/extraction-records/{extraction_id}",
+            get(extraction_record),
+        )
         .route("/api/v1/openapi.json", get(openapi))
         .fallback(static_asset)
         .with_state(state)
@@ -231,6 +262,118 @@ async fn tasks(State(state): State<AppState>, headers: HeaderMap) -> Response {
         ),
         Err(error) => error_response(
             "TASKS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn sources(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.list_sources() {
+        Ok(sources) => envelope(
+            json!({ "data": sources, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "SOURCES_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(source_id): Path<String>,
+) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    let result = state.store.get_source(&source_id).and_then(|source| {
+        let Some(source) = source else {
+            return Ok(None);
+        };
+        let record = state
+            .store
+            .get_extraction_record(&source.extraction_record_id)?;
+        Ok(Some((source, record)))
+    });
+    match result {
+        Ok(Some((source, record))) => envelope(
+            json!({ "data": {"source": source, "extraction_record": record}, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "SOURCE_NOT_FOUND",
+            "Source does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "SOURCE_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn run_extraction(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.extraction.run_once().await {
+        Ok(report) => envelope(
+            json!({ "data": report, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "EXTRACTION_FAILED",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn extraction_records(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.list_extraction_records() {
+        Ok(records) => envelope(
+            json!({ "data": records, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "EXTRACTION_RECORDS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn extraction_record(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(extraction_id): Path<String>,
+) -> Response {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized();
+    }
+    match state.store.get_extraction_record(&extraction_id) {
+        Ok(Some(record)) => envelope(
+            json!({ "data": record, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "EXTRACTION_RECORD_NOT_FOUND",
+            "Extraction Record does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "EXTRACTION_RECORD_UNAVAILABLE",
             &error.to_string(),
             StatusCode::INTERNAL_SERVER_ERROR,
         ),

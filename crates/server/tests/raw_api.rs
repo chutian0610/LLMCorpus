@@ -28,7 +28,13 @@ async fn scan_exposes_raw_and_task_progress() {
         store.clone(),
         storage,
     ));
-    let app = create_router(config.clone(), token.clone(), store.clone(), ingestion);
+    let app = create_router(
+        config.clone(),
+        repository.clone(),
+        token.clone(),
+        store.clone(),
+        ingestion,
+    );
     fs::write(
         repository.join("raw-inbox/example.md"),
         "# Example\n\nRaw content.\n",

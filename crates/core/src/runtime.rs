@@ -12,7 +12,7 @@ use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 2;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 3;
 
 #[derive(Clone)]
 pub struct RuntimeStore {
@@ -94,11 +94,52 @@ impl RuntimeStore {
                     );
                     CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks(chunk_set_id, ordinal);
                     CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
-                    PRAGMA user_version = 2;
+                    CREATE TABLE IF NOT EXISTS sources (
+                        source_id TEXT PRIMARY KEY,
+                        original_raw_id TEXT NOT NULL UNIQUE,
+                        readable_raw_id TEXT NOT NULL,
+                        chunk_set_id TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        lifecycle_status TEXT NOT NULL,
+                        extraction_status TEXT NOT NULL,
+                        extraction_record_id TEXT,
+                        summary TEXT NOT NULL,
+                        key_points_json TEXT NOT NULL,
+                        structure TEXT NOT NULL,
+                        candidate_assertions_json TEXT NOT NULL,
+                        candidate_relationships_json TEXT NOT NULL,
+                        candidate_classifications_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS extraction_records (
+                        extraction_id TEXT PRIMARY KEY,
+                        source_id TEXT,
+                        raw_id TEXT NOT NULL,
+                        chunk_set_id TEXT NOT NULL,
+                        model TEXT NOT NULL,
+                        prompt_template_id TEXT NOT NULL,
+                        prompt_template_sha256 TEXT NOT NULL,
+                        prompt_schema_version TEXT NOT NULL,
+                        input_chunks_json TEXT NOT NULL,
+                        output_sha256 TEXT,
+                        prompt_tokens INTEGER,
+                        completion_tokens INTEGER,
+                        total_tokens INTEGER,
+                        started_at TEXT NOT NULL,
+                        completed_at TEXT,
+                        attempt_count INTEGER NOT NULL,
+                        state TEXT NOT NULL,
+                        error TEXT,
+                        prompt_path TEXT NOT NULL,
+                        response_path TEXT NOT NULL,
+                        normalized_output_json TEXT
+                    );
+                    PRAGMA user_version = 3;
                     "#,
                 )
                 .map_err(other_error)?;
-        } else if found == 1 {
+        } else if found == 1 || found == 2 {
             let has_origin_json: bool = connection
                 .prepare("PRAGMA table_info(raws)")
                 .map_err(other_error)?
@@ -140,7 +181,48 @@ impl RuntimeStore {
                     );
                     CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks(chunk_set_id, ordinal);
                     CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
-                    PRAGMA user_version = 2;
+                    CREATE TABLE IF NOT EXISTS sources (
+                        source_id TEXT PRIMARY KEY,
+                        original_raw_id TEXT NOT NULL UNIQUE,
+                        readable_raw_id TEXT NOT NULL,
+                        chunk_set_id TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        lifecycle_status TEXT NOT NULL,
+                        extraction_status TEXT NOT NULL,
+                        extraction_record_id TEXT,
+                        summary TEXT NOT NULL,
+                        key_points_json TEXT NOT NULL,
+                        structure TEXT NOT NULL,
+                        candidate_assertions_json TEXT NOT NULL,
+                        candidate_relationships_json TEXT NOT NULL,
+                        candidate_classifications_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS extraction_records (
+                        extraction_id TEXT PRIMARY KEY,
+                        source_id TEXT,
+                        raw_id TEXT NOT NULL,
+                        chunk_set_id TEXT NOT NULL,
+                        model TEXT NOT NULL,
+                        prompt_template_id TEXT NOT NULL,
+                        prompt_template_sha256 TEXT NOT NULL,
+                        prompt_schema_version TEXT NOT NULL,
+                        input_chunks_json TEXT NOT NULL,
+                        output_sha256 TEXT,
+                        prompt_tokens INTEGER,
+                        completion_tokens INTEGER,
+                        total_tokens INTEGER,
+                        started_at TEXT NOT NULL,
+                        completed_at TEXT,
+                        attempt_count INTEGER NOT NULL,
+                        state TEXT NOT NULL,
+                        error TEXT,
+                        prompt_path TEXT NOT NULL,
+                        response_path TEXT NOT NULL,
+                        normalized_output_json TEXT
+                    );
+                    PRAGMA user_version = 3;
                     "#,
                 )
                 .map_err(other_error)?;
@@ -188,7 +270,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .execute_batch(
-                "DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
+                "DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
             )
             .map_err(other_error)?;
         Ok(())

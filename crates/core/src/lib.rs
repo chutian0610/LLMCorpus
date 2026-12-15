@@ -1,5 +1,6 @@
 pub mod chunks;
 pub mod config;
+pub mod extraction;
 pub mod ids;
 pub mod ingestion;
 pub mod repo;
@@ -14,6 +15,12 @@ pub use config::{
     Config, GitSyncStrategy, LoopbackSocketAddr, ModelConfig, QueryAgentConfig,
     QueryAgentFramework, RuntimeConfig, Sensitivity, SensitivityConfig, SyncConfig, TasksConfig,
     ToolConfig, ToolsConfig, WebDavConfig,
+};
+pub use extraction::{
+    CandidateAssertion, CandidateRelationship, ExtractionRecord, ExtractionReport,
+    ExtractionService, IngestionModelClient, ModelCompletionRequest, ModelCompletionResponse,
+    ModelUsage, OpenAiCompatibleModelClient, PROMPT_SCHEMA_VERSION, PROMPT_TEMPLATE,
+    PROMPT_TEMPLATE_ID, SourceRecord,
 };
 pub use ids::StableId;
 pub use ingestion::{RawIngestionReport, RawIngestionService};
