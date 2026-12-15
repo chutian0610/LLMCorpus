@@ -7,6 +7,17 @@ use crate::{
 };
 
 impl RuntimeStore {
+    /// Removes every derived knowledge projection so it can be rebuilt from the Markdown.
+    pub fn clear_knowledge_projections(&self) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .execute_batch(
+                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM objects; DELETE FROM candidates;",
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
     pub fn save_proposal(&self, record: &ProposalRecord) -> Result<(), ConfigError> {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
@@ -183,7 +194,7 @@ impl RuntimeStore {
                     record.file_path,
                     record.title,
                     record.status,
-                    record.sensitivity,
+                    record.sensitivity.map(|sensitivity| sensitivity.as_str().to_string()),
                     record.updated_at,
                     record.content_hash
                 ],
@@ -329,7 +340,13 @@ fn map_object(row: &rusqlite::Row<'_>) -> rusqlite::Result<ObjectRecord> {
         file_path: row.get(2)?,
         title: row.get(3)?,
         status: row.get(4)?,
-        sensitivity: row.get(5)?,
+        sensitivity: row
+            .get::<_, Option<String>>(5)?
+            .map(|value| match value.as_str() {
+                "public" => crate::config::Sensitivity::Public,
+                "private" => crate::config::Sensitivity::Private,
+                _ => crate::config::Sensitivity::LocalOnly,
+            }),
         updated_at: row.get(6)?,
         content_hash: row.get(7)?,
     })

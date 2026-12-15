@@ -18,6 +18,7 @@ use crate::{
     markdown::{split_frontmatter, split_sections},
     repo::{ConfigError, other_error},
     runtime::RuntimeStore,
+    search::SearchDocument,
     wiki::{
         AssertionBlock, WikiPageDocument, WikiPageSource, assertion_label, parse_wiki_page,
         render_wiki_page, wiki_page_path,
@@ -357,7 +358,7 @@ pub struct ObjectRecord {
     pub file_path: String,
     pub title: String,
     pub status: String,
-    pub sensitivity: Option<String>,
+    pub sensitivity: Option<Sensitivity>,
     pub updated_at: String,
     pub content_hash: String,
 }
@@ -842,6 +843,7 @@ impl ProposalService {
             document.frontmatter.candidate_id.as_deref(),
         ))?;
         self.store.save_source(&validation.source_document.source)?;
+        self.index_search_documents(document, validation)?;
         let mut record = base_proposal_record(document);
         record.status = ProposalStatus::Applied.as_str().to_string();
         record.validation_result = Some("passed".to_string());
@@ -851,6 +853,56 @@ impl ProposalService {
         self.store.save_proposal(&record)?;
         self.store
             .set_proposal_application(&document.frontmatter.proposal_id, commit)?;
+        Ok(())
+    }
+
+    /// Keeps the local search index in step with a promoted Wiki Page.
+    fn index_search_documents(
+        &self,
+        document: &ProposalDocument,
+        validation: &ValidatedPromotion,
+    ) -> Result<(), ConfigError> {
+        let page = &validation.wiki_document;
+        let assertion_texts = page
+            .assertions
+            .iter()
+            .map(|assertion| assertion.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.store.upsert_search_document(&SearchDocument {
+            object_id: page.frontmatter.page_id.clone(),
+            object_type: "wiki_page".to_string(),
+            title: page.frontmatter.title.clone(),
+            body: format!("{}\n{}", page.summary, assertion_texts),
+            sensitivity: page.frontmatter.sensitivity,
+            lifecycle_status: page.frontmatter.status.clone(),
+            page_id: Some(page.frontmatter.page_id.clone()),
+            source_id: None,
+            area_id: page.frontmatter.primary_area.clone(),
+            topics: page.frontmatter.topics.clone(),
+            evidence_chunk_ids: Vec::new(),
+            updated_at: page.frontmatter.updated_at.clone(),
+        })?;
+        let assertion = &validation.assertion;
+        self.store.upsert_search_document(&SearchDocument {
+            object_id: assertion.assertion_id.clone(),
+            object_type: "assertion".to_string(),
+            title: assertion.label.clone(),
+            body: assertion.text.clone(),
+            sensitivity: page.frontmatter.sensitivity,
+            lifecycle_status: if assertion.status == "active" {
+                page.frontmatter.status.clone()
+            } else {
+                assertion.status.clone()
+            },
+            page_id: Some(page.frontmatter.page_id.clone()),
+            source_id: assertion.source_id.clone(),
+            area_id: page.frontmatter.primary_area.clone(),
+            topics: page.frontmatter.topics.clone(),
+            evidence_chunk_ids: assertion.evidence_chunk_ids.clone(),
+            updated_at: page.frontmatter.updated_at.clone(),
+        })?;
+        let _ = document;
         Ok(())
     }
 
@@ -1266,6 +1318,7 @@ impl ProposalService {
                 assertion_id: target.assertion_id.clone(),
                 label: assertion_label(&candidate.text),
                 text: candidate.text.clone(),
+                candidate_id: Some(candidate.candidate_id.clone()),
                 source_id: Some(source.source.source_id.clone()),
                 status: "active".to_string(),
                 evidence_chunk_ids: Vec::new(),
@@ -1582,7 +1635,7 @@ fn wiki_page_record(document: &WikiPageDocument, content: &str, repository: &Pat
         ),
         title: document.frontmatter.title.clone(),
         status: document.frontmatter.status.clone(),
-        sensitivity: Some(document.frontmatter.sensitivity.as_str().to_string()),
+        sensitivity: Some(document.frontmatter.sensitivity),
         updated_at: document.frontmatter.updated_at.clone(),
         content_hash: sha256_hex(content.as_bytes()),
     }
@@ -1602,7 +1655,7 @@ fn assertion_record(
         ),
         title: assertion.label.clone(),
         status: assertion.status.clone(),
-        sensitivity: Some(document.frontmatter.sensitivity.as_str().to_string()),
+        sensitivity: Some(document.frontmatter.sensitivity),
         updated_at: document.frontmatter.updated_at.clone(),
         content_hash: sha256_hex(assertion.text.as_bytes()),
     }
@@ -1628,6 +1681,7 @@ fn document_with_assertion(
         assertion_id: assertion_id.to_string(),
         label: assertion_label(&candidate.text),
         text: candidate.text.clone(),
+        candidate_id: Some(candidate.candidate_id.clone()),
         source_id: Some(source_id.to_string()),
         status: "active".to_string(),
         evidence_chunk_ids: candidate

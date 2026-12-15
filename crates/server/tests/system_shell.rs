@@ -242,4 +242,15 @@ fn cli_initializes_reports_status_and_doctor() {
         let output = process.output().unwrap();
         assert!(output.status.success(), "{command:?} {output:?}");
     }
+
+    let rebuild = std::process::Command::new(&binary)
+        .args(["rebuild-index", "--path"])
+        .arg(&repository)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(rebuild.status.success(), "{rebuild:?}");
+    let report: serde_json::Value = serde_json::from_slice(&rebuild.stdout).unwrap();
+    assert_eq!(report["data"]["knowledge"]["wiki_page_count"], 0);
+    assert_eq!(report["data"]["knowledge"]["search_document_count"], 0);
 }

@@ -349,6 +349,90 @@
           "500": {"$ref": "#/components/responses/InternalServerError"}
         }
       }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "search",
+        "summary": "Execute a lifecycle- and sensitivity-filtered FTS query",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "q", "in": "query", "required": true, "schema": {"type": "string"}},
+          {"name": "statuses", "in": "query", "required": false, "schema": {"type": "string"}},
+          {"name": "max_sensitivity", "in": "query", "required": false, "schema": {"type": "string", "enum": ["local-only", "private", "public"]}},
+          {"name": "types", "in": "query", "required": false, "schema": {"type": "string"}},
+          {"name": "area_id", "in": "query", "required": false, "schema": {"type": "string"}},
+          {"name": "topic", "in": "query", "required": false, "schema": {"type": "string"}},
+          {"name": "mode", "in": "query", "required": false, "schema": {"type": "string", "enum": ["grouped", "flat"]}},
+          {"name": "page_size", "in": "query", "required": false, "schema": {"type": "integer"}},
+          {"name": "offset", "in": "query", "required": false, "schema": {"type": "integer"}}
+        ],
+        "responses": {
+          "200": {"description": "Assertion hits grouped by Canonical Wiki Page"},
+          "400": {"description": "The query or a filter is invalid"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/objects/{object_id}": {
+      "get": {
+        "operationId": "getObject",
+        "summary": "Read an object projection with citation-aware fields",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "object_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "One governed object"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/pages/{page_id}": {
+      "get": {
+        "operationId": "getPage",
+        "summary": "Read a canonical Wiki Page projection",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "page_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "One Canonical Wiki Page"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/assertions/{assertion_id}": {
+      "get": {
+        "operationId": "getAssertion",
+        "summary": "Read an Assertion with its evidence links",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "assertion_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "One canonical Assertion"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/index/rebuild": {
+      "post": {
+        "operationId": "rebuildIndex",
+        "summary": "Rebuild the derived indexes from the authoritative files",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "The rebuild report"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
     }
   },
   "components": {

@@ -1,0 +1,371 @@
+use std::sync::Arc;
+
+use axum::{
+    Json,
+    http::{Request, StatusCode},
+};
+use llmcorpus_core::{
+    AssertionBlock, ChunkSetManifest, Config, ExtractionService, IngestionModelClient,
+    MemoryStorage, ModelCompletionRequest, ModelCompletionResponse, ModelUsage, ProposalService,
+    RawBlobStorage, RawIngestionService, RawOrigin, RawRecord, RuntimeStore, SourceRecord,
+    StableId, WikiPageDocument, WikiPageSource, initialize_repository, render_source_page,
+    render_wiki_page,
+};
+use llmcorpus_server::{AUTHORIZATION_PREFIX, create_router_with_extraction};
+use serde_json::Value;
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+struct TestModelClient;
+
+impl IngestionModelClient for TestModelClient {
+    fn complete(
+        &self,
+        _request: &ModelCompletionRequest,
+    ) -> Result<ModelCompletionResponse, anyhow::Error> {
+        Ok(ModelCompletionResponse {
+            content: "{}".to_string(),
+            response_text: "{}".to_string(),
+            usage: ModelUsage {
+                prompt_tokens: 1,
+                completion_tokens: 1,
+                total_tokens: 2,
+            },
+        })
+    }
+}
+
+struct TestSystem {
+    _workspace: TempDir,
+    repository: std::path::PathBuf,
+    config: Config,
+    store: RuntimeStore,
+}
+
+fn test_system() -> TestSystem {
+    let workspace = TempDir::new().unwrap();
+    let repository = workspace.path().join("knowledge");
+    std::process::Command::new("git")
+        .arg("init")
+        .arg(&repository)
+        .output()
+        .unwrap();
+    initialize_repository(&repository, &workspace.path().join("runtime")).unwrap();
+    let config = Config::load(&repository).unwrap();
+    let store = RuntimeStore::open(&config.runtime.home).unwrap();
+    TestSystem {
+        _workspace: workspace,
+        repository,
+        config,
+        store,
+    }
+}
+
+fn write_corpus(system: &TestSystem, name: &str) -> (String, String, String) {
+    let raw_id = StableId::generate("raw_").unwrap().as_str().to_string();
+    let chunk_set = StableId::generate("chunkset_").unwrap();
+    let chunk_set_id = chunk_set.as_str().to_string();
+    let source_id = StableId::generate("src_").unwrap().as_str().to_string();
+    let page_id = StableId::generate("page_").unwrap().as_str().to_string();
+    let assertion_id = StableId::generate("as_").unwrap().as_str().to_string();
+    let candidate_id = StableId::generate("cad_").unwrap().as_str().to_string();
+    let extraction_id = StableId::generate("extr_").unwrap().as_str().to_string();
+    let markdown = format!("# {name}\n\nFirst evidence about {name}.\n");
+    let manifest = ChunkSetManifest::new(
+        &raw_id,
+        &raw_id,
+        &chunk_set,
+        &markdown,
+        "2026-12-15T00:00:00Z",
+    )
+    .unwrap();
+    system.store.save_chunk_set(&manifest).unwrap();
+    system
+        .store
+        .upsert_authoritative_raw(&RawRecord {
+            raw_id: raw_id.clone(),
+            original_filename: format!("{name}.md"),
+            origin: RawOrigin {
+                kind: "obsidian_clip".to_string(),
+                local_relative_path: None,
+            },
+            content_sha256: manifest.source_sha256.clone(),
+            size_bytes: markdown.len() as u64,
+            captured_at: "2026-12-15T00:00:00Z".to_string(),
+            lifecycle: "active".to_string(),
+            upload_state: "uploaded".to_string(),
+            storage_key: format!("raw/{}", manifest.source_sha256),
+            deduplication_state: "canonical".to_string(),
+            manifest_committed: true,
+        })
+        .unwrap();
+    let chunk = manifest.chunks[0].clone();
+    let source = SourceRecord {
+        source_id: source_id.clone(),
+        original_raw_id: raw_id.clone(),
+        readable_raw_id: raw_id.clone(),
+        chunk_set_id: chunk_set_id.clone(),
+        title: format!("{name} Evidence"),
+        lifecycle_status: "active".to_string(),
+        extraction_status: "completed".to_string(),
+        extraction_record_id: extraction_id.clone(),
+        summary: format!("A governed summary about {name}."),
+        key_points: vec![format!("A stable key point about {name}.")],
+        structure: "One heading and one paragraph.".to_string(),
+        candidate_assertions: vec![llmcorpus_core::CandidateAssertion {
+            candidate_id: candidate_id.clone(),
+            text: format!("First evidence about {name}."),
+            confidence: 0.9,
+            classification: "claim".to_string(),
+            citations: vec![llmcorpus_core::CitationReference {
+                chunk_set_id: chunk_set_id.clone(),
+                chunk_id: chunk.chunk_id.clone(),
+                content_sha256: chunk.content_sha256.clone(),
+            }],
+            extraction_record_id: extraction_id.clone(),
+            lifecycle_status: "accepted".to_string(),
+            promoted_assertion_id: Some(assertion_id.clone()),
+        }],
+        candidate_relationships: Vec::new(),
+        candidate_classifications: vec!["technical-reference".to_string()],
+        created_at: "2026-12-15T00:00:00Z".to_string(),
+        updated_at: "2026-12-15T00:00:00Z".to_string(),
+    };
+    std::fs::write(
+        system
+            .repository
+            .join("sources")
+            .join(format!("{source_id}.md")),
+        render_source_page(&source),
+    )
+    .unwrap();
+    let mut page = WikiPageDocument::new(
+        page_id.clone(),
+        format!("{name} Page"),
+        format!("A bounded summary about {name}."),
+        llmcorpus_core::Sensitivity::LocalOnly,
+        "2026-12-15T00:00:00Z",
+    );
+    page.assertions.push(AssertionBlock {
+        assertion_id: assertion_id.clone(),
+        label: format!("{name} assertion"),
+        text: format!("First evidence about {name}."),
+        candidate_id: Some(candidate_id.clone()),
+        source_id: Some(source_id.clone()),
+        status: "active".to_string(),
+        evidence_chunk_ids: vec![chunk.chunk_id.clone()],
+    });
+    page.sources.push(WikiPageSource {
+        source_id: source_id.clone(),
+        title: format!("{name} Evidence"),
+    });
+    std::fs::write(
+        system.repository.join("wiki").join(format!("{page_id}.md")),
+        render_wiki_page(&page),
+    )
+    .unwrap();
+    (page_id, assertion_id, chunk.chunk_id)
+}
+
+fn app(system: &TestSystem, token: &str) -> axum::Router {
+    let storage: Arc<dyn RawBlobStorage> = Arc::new(MemoryStorage::new());
+    let ingestion = Arc::new(RawIngestionService::new(
+        system.repository.clone(),
+        system.config.clone(),
+        system.store.clone(),
+        storage,
+    ));
+    create_router_with_extraction(
+        system.config.clone(),
+        system.repository.clone(),
+        token.to_string(),
+        system.store.clone(),
+        ingestion,
+        Arc::new(ExtractionService::new(
+            system.repository.clone(),
+            system.config.clone(),
+            system.store.clone(),
+            Arc::new(TestModelClient),
+        )),
+        Arc::new(ProposalService::new(
+            system.repository.clone(),
+            system.config.clone(),
+            system.store.clone(),
+        )),
+    )
+}
+
+#[tokio::test]
+async fn the_search_endpoint_returns_grouped_hits_with_evidence() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let (page_id, _, _) = write_corpus(&system, "Raft");
+    let app = app(&system, &token);
+    let rebuild = request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+    assert_eq!(rebuild.0, StatusCode::OK);
+
+    let response = request(
+        app.clone(),
+        "GET",
+        "/api/v1/search?q=Raft&max_sensitivity=private",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    let payload: Value = serde_json::from_slice(&response.1).unwrap();
+    assert_eq!(payload["data"]["mode"], "grouped");
+    assert!(payload["data"]["total"].as_u64().unwrap() > 0);
+    let groups = payload["data"]["groups"].as_array().unwrap();
+    let group = groups
+        .iter()
+        .find(|group| group["page_id"] == page_id.as_str())
+        .expect("the canonical page groups the hit");
+    assert_eq!(group["title"], "Raft Page");
+    let hit = group["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|hit| hit["object_type"] == "assertion")
+        .unwrap();
+    assert!(hit["assertion_id"].as_str().unwrap().starts_with("as_"));
+    assert!(hit["snippet"].as_str().unwrap().contains("Raft"));
+    assert!(hit["score"].as_f64().is_some());
+    assert_eq!(hit["lifecycle_status"], "active");
+    assert_eq!(hit["sensitivity"], "local-only");
+    assert_eq!(
+        hit["evidence_chunk_ids"].as_array().unwrap().len(),
+        1,
+        "the hit carries its evidence anchors"
+    );
+}
+
+#[tokio::test]
+async fn the_read_endpoints_expose_citation_anchors_and_lineage() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let (page_id, assertion_id, chunk_id) = write_corpus(&system, "Raft");
+    let app = app(&system, &token);
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+
+    let page = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/pages/{page_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(page.0, StatusCode::OK);
+    let page: Value = serde_json::from_slice(&page.1).unwrap();
+    assert_eq!(page["data"]["page_id"], page_id.as_str());
+    assert_eq!(page["data"]["assertions"].as_array().unwrap().len(), 1);
+
+    let assertion = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/assertions/{assertion_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(assertion.0, StatusCode::OK);
+    let assertion: Value = serde_json::from_slice(&assertion.1).unwrap();
+    assert_eq!(assertion["data"]["page_id"], page_id.as_str());
+    let citation = &assertion["data"]["citations"][0];
+    assert_eq!(citation["chunk_id"], chunk_id.as_str());
+    assert!(citation["chunk_set_id"].as_str().is_some());
+    assert_eq!(citation["resolves"], true);
+    let lineage = &assertion["data"]["lineage"][0];
+    assert!(
+        lineage["original_raw"]["manifest_path"]
+            .as_str()
+            .unwrap()
+            .starts_with("raw/")
+    );
+    assert_eq!(
+        lineage["readable_raw"]["raw_id"],
+        lineage["original_raw"]["raw_id"]
+    );
+
+    let chunk = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/chunks/{chunk_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(chunk.0, StatusCode::OK);
+    let chunk: Value = serde_json::from_slice(&chunk.1).unwrap();
+    assert_eq!(chunk["data"]["chunk_id"], chunk_id.as_str());
+    assert!(chunk["data"]["lineage"]["original_raw"].is_object());
+
+    let object = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/objects/{page_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(object.0, StatusCode::OK);
+    let object: Value = serde_json::from_slice(&object.1).unwrap();
+    assert_eq!(object["data"]["object_type"], "wiki_page");
+    assert!(object["data"]["page"]["assertions"].is_array());
+}
+
+#[tokio::test]
+async fn the_search_endpoint_reports_missing_queries_and_unknown_objects() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let app = app(&system, &token);
+    let empty = request(app.clone(), "GET", "/api/v1/search?q=", &token, None).await;
+    assert_eq!(empty.0, StatusCode::BAD_REQUEST);
+    let missing = request(
+        app.clone(),
+        "GET",
+        "/api/v1/pages/page_01EXAMPLEULID00000000",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(missing.0, StatusCode::NOT_FOUND);
+    let unknown = request(
+        app.clone(),
+        "GET",
+        "/api/v1/search?q=Raft&max_sensitivity=secret",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(unknown.0, StatusCode::BAD_REQUEST);
+}
+
+type RequestResponse = (StatusCode, axum::body::Bytes);
+
+async fn request(
+    app: axum::Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+    body: Option<Json<Value>>,
+) -> RequestResponse {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("{AUTHORIZATION_PREFIX}{token}"));
+    let request = match body {
+        Some(Json(value)) => request
+            .header("content-type", "application/json")
+            .body(value.to_string())
+            .unwrap(),
+        None => request.body(String::new()).unwrap(),
+    };
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, bytes)
+}

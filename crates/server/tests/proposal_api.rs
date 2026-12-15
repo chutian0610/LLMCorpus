@@ -147,6 +147,7 @@ fn router(system: &TestSystem, token: &str) -> axum::Router {
     ));
     create_router_with_extraction(
         system.config.clone(),
+        system.repository.clone(),
         token.to_string(),
         system.store.clone(),
         ingestion,

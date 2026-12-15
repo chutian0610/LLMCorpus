@@ -76,6 +76,13 @@ pub struct SensitivityConfig {
     pub default: Sensitivity,
     pub model_dispatch: Vec<Sensitivity>,
     pub intercept_patterns: Vec<String>,
+    /// The most sensitive content that local search may return by default.
+    #[serde(default = "default_max_searchable")]
+    pub max_searchable: Sensitivity,
+}
+
+fn default_max_searchable() -> Sensitivity {
+    Sensitivity::Private
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -370,6 +377,7 @@ backoff_max_seconds = 300
 default = "local-only"
 model_dispatch = ["local-only", "private", "public"]
 intercept_patterns = ["secret", "token", "credential", "private-path"]
+max_searchable = "private"
 
 [git_sync]
 enabled = false

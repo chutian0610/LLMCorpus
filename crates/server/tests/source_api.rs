@@ -165,6 +165,7 @@ async fn source_and_extraction_records_are_inspectable() {
     ));
     let app = create_router_with_extraction(
         config.clone(),
+        repository.clone(),
         token.clone(),
         store.clone(),
         ingestion,

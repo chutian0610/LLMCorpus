@@ -154,6 +154,74 @@ type Assertion = {
   evidence_chunk_ids: string[];
 };
 
+type SearchHit = {
+  object_id: string;
+  object_type: string;
+  assertion_id: string | null;
+  title: string;
+  snippet: string;
+  score: number;
+  lifecycle_status: string;
+  sensitivity: string;
+  source_id: string | null;
+  evidence_chunk_ids: string[];
+};
+
+type SearchGroup = {
+  group_id: string;
+  page_id: string | null;
+  title: string;
+  lifecycle_status: string;
+  sensitivity: string;
+  hits: SearchHit[];
+};
+
+type SearchResults = {
+  query: string;
+  mode: string;
+  total: number;
+  returned: number;
+  groups: SearchGroup[];
+};
+
+type CitationAnchor = {
+  chunk_id: string;
+  chunk_set_id: string | null;
+  content_sha256: string | null;
+  resolves: boolean;
+};
+
+type ChunkLineage = {
+  chunk_id: string;
+  chunk_set_id: string;
+  content_sha256: string;
+  readable_raw: { raw_id: string; original_filename: string; manifest_path: string } | null;
+  original_raw: { raw_id: string; original_filename: string; manifest_path: string } | null;
+};
+
+type AssertionView = {
+  assertion_id: string;
+  page_id: string;
+  label: string;
+  text: string;
+  status: string;
+  sensitivity: string;
+  citations: CitationAnchor[];
+  lineage: ChunkLineage[];
+};
+
+type PageView = {
+  page_id: string;
+  title: string;
+  status: string;
+  sensitivity: string;
+  summary: string;
+  markdown: string;
+  file_path: string;
+  assertions: AssertionView[];
+  sources: { source_id: string; title: string }[];
+};
+
 type ApiEnvelope<T> = {
   data: T | null;
   error: { code: string; message: string } | null;
@@ -185,6 +253,12 @@ export default function App() {
   const [submittedToken, setSubmittedToken] = useState("");
   const [proposalStatus, setProposalStatus] = useState("");
   const [proposalKind, setProposalKind] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [submittedSearch, setSubmittedSearch] = useState("");
+  const [selectedObject, setSelectedObject] = useState<{
+    kind: "page" | "assertion";
+    id: string;
+  } | null>(null);
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
@@ -283,6 +357,37 @@ export default function App() {
     retry: false,
   });
 
+  const searchQuery = useQuery({
+    enabled: submittedSearch.length > 0 && submittedToken.length > 0,
+    queryFn: async (): Promise<SearchResults | null> => {
+      const payload = await fetchEnvelope<SearchResults>(
+        `/api/v1/search?q=${encodeURIComponent(submittedSearch)}`,
+        submittedToken,
+      );
+      return payload.data;
+    },
+    queryKey: ["search", submittedToken, submittedSearch],
+    retry: false,
+  });
+  const readQuery = useQuery({
+    enabled: selectedObject !== null && submittedToken.length > 0,
+    queryFn: async (): Promise<PageView | AssertionView | null> => {
+      if (!selectedObject) {
+        return null;
+      }
+      const path =
+        selectedObject.kind === "page"
+          ? `/api/v1/pages/${selectedObject.id}`
+          : `/api/v1/assertions/${selectedObject.id}`;
+      const payload = await fetchEnvelope<PageView | AssertionView>(
+        path,
+        submittedToken,
+      );
+      return payload.data;
+    },
+    queryKey: ["read", submittedToken, selectedObject],
+    retry: false,
+  });
   const refreshKnowledge = async () => {
     await queryClient.invalidateQueries({ queryKey: ["proposals"] });
     await queryClient.invalidateQueries({ queryKey: ["assertions"] });
@@ -332,6 +437,12 @@ export default function App() {
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmittedToken(token);
+  }
+
+  function runSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmittedSearch(searchTerm);
+    setSelectedObject(null);
   }
 
   return (
@@ -485,6 +596,135 @@ export default function App() {
             <span>{`Evidence chunks ${record.input_chunks.length}`}</span>
           </article>
         ))}
+      </section>
+      <section>
+        <h2>Search</h2>
+        <form onSubmit={runSearch}>
+          <label htmlFor="search-term">Search knowledge</label>
+          <input
+            id="search-term"
+            onChange={(event) => setSearchTerm(event.target.value)}
+            type="search"
+            value={searchTerm}
+          />
+          <button type="submit">Search</button>
+        </form>
+        {searchQuery.isError ? (
+          <pre role="alert">{String(searchQuery.error)}</pre>
+        ) : null}
+        {searchQuery.data ? (
+          <p>{`${searchQuery.data.total} hits in ${searchQuery.data.groups.length} groups`}</p>
+        ) : null}
+        {searchQuery.data?.groups.map((group) => (
+          <article key={group.group_id}>
+            <h3>{group.title}</h3>
+            <span>{`Lifecycle ${group.lifecycle_status}`}</span>
+            <span>{`Sensitivity ${group.sensitivity}`}</span>
+            {group.page_id ? (
+              <button
+                onClick={() =>
+                  setSelectedObject({ kind: "page", id: group.page_id as string })
+                }
+                type="button"
+              >
+                Open page
+              </button>
+            ) : null}
+            {group.hits.map((hit) => (
+              <div key={hit.object_id}>
+                <span>{`${hit.object_type} ${hit.title}`}</span>
+                <span>{`Score ${hit.score.toFixed(3)}`}</span>
+                <span>{`Lifecycle ${hit.lifecycle_status}`}</span>
+                <span>{`Sensitivity ${hit.sensitivity}`}</span>
+                <pre>{hit.snippet}</pre>
+                <span>{`Evidence ${hit.evidence_chunk_ids.join(", ")}`}</span>
+                {hit.assertion_id ? (
+                  <button
+                    onClick={() =>
+                      setSelectedObject({
+                        kind: "assertion",
+                        id: hit.assertion_id as string,
+                      })
+                    }
+                    type="button"
+                  >
+                    Open assertion
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </article>
+        ))}
+      </section>
+      <section>
+        <h2>Reading</h2>
+        {selectedObject ? (
+          <p>{`Reading ${selectedObject.kind} ${selectedObject.id}`}</p>
+        ) : (
+          <p>Open a page or an assertion from the search results.</p>
+        )}
+        {readQuery.isError ? (
+          <pre role="alert">{String(readQuery.error)}</pre>
+        ) : null}
+        {readQuery.data && "summary" in readQuery.data ? (
+          <article>
+            <h3>{(readQuery.data as PageView).title}</h3>
+            <span>{(readQuery.data as PageView).page_id}</span>
+            <span>{`Lifecycle ${(readQuery.data as PageView).status}`}</span>
+            <span>{`Sensitivity ${(readQuery.data as PageView).sensitivity}`}</span>
+            <p>{(readQuery.data as PageView).summary}</p>
+            <h4>Assertions</h4>
+            {(readQuery.data as PageView).assertions.map((assertion) => (
+              <div key={assertion.assertion_id}>
+                <span>{assertion.assertion_id}</span>
+                <span>{assertion.label}</span>
+                <p>{assertion.text}</p>
+                <span>{`Citations ${assertion.citations.map((citation) => citation.chunk_id).join(", ")}`}</span>
+                <button
+                  onClick={() =>
+                    setSelectedObject({
+                      kind: "assertion",
+                      id: assertion.assertion_id,
+                    })
+                  }
+                  type="button"
+                >
+                  Open assertion
+                </button>
+              </div>
+            ))}
+            <h4>Sources</h4>
+            {(readQuery.data as PageView).sources.map((source) => (
+              <span key={source.source_id}>{`${source.source_id} ${source.title}`}</span>
+            ))}
+          </article>
+        ) : null}
+        {readQuery.data && "citations" in readQuery.data ? (
+          <article>
+            <h3>{(readQuery.data as AssertionView).label}</h3>
+            <span>{(readQuery.data as AssertionView).assertion_id}</span>
+            <span>{`Page ${(readQuery.data as AssertionView).page_id}`}</span>
+            <span>{`Lifecycle ${(readQuery.data as AssertionView).status}`}</span>
+            <span>{`Sensitivity ${(readQuery.data as AssertionView).sensitivity}`}</span>
+            <p>{(readQuery.data as AssertionView).text}</p>
+            <h4>Citation anchors</h4>
+            {(readQuery.data as AssertionView).citations.map((citation) => (
+              <span key={citation.chunk_id}>
+                {`${citation.chunk_id} ${citation.chunk_set_id ?? "unresolved"} ${citation.content_sha256 ?? "unresolved"}`}
+              </span>
+            ))}
+            <h4>Lineage</h4>
+            {(readQuery.data as AssertionView).lineage.map((lineage) => (
+              <div key={lineage.chunk_id}>
+                <span>{`Chunk ${lineage.chunk_id}`}</span>
+                <span>{`Chunk Set ${lineage.chunk_set_id}`}</span>
+                <span>{`Readable Raw ${lineage.readable_raw?.raw_id ?? "unresolved"}`}</span>
+                <span>{`Original Raw ${lineage.original_raw?.raw_id ?? "unresolved"}`}</span>
+                <span>{`Manifest ${lineage.original_raw?.manifest_path ?? "unresolved"}`}</span>
+              </div>
+            ))}
+          </article>
+        ) : null}
       </section>
       <section>
         <h2>Proposals</h2>

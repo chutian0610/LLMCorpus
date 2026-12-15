@@ -92,6 +92,14 @@ _Avoid_: source manifest file, metadata JSON
 A structured pointer from a claim to the **Chunk** that supports it.
 _Avoid_: link, reference
 
+**Search Hit**:
+One matching **Assertion** or governed object that a local search returns, with its snippet, score, lifecycle, sensitivity, and **Citation Anchor** summary.
+_Avoid_: result row, document match
+
+**Citation Lineage**:
+The reverse path from an **Assertion** through its **Chunk** and **Chunk Set** to the **Readable Raw** and the **Original Raw** manifest.
+_Avoid_: source trail, breadcrumb
+
 ## Knowledge
 
 **Assertion**:
