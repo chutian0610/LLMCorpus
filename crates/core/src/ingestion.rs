@@ -468,7 +468,7 @@ struct RawManifestDeduplication {
     duplicate_of_raw_id: Option<String>,
 }
 
-fn retry_due(task: &TaskRecord, config: &Config) -> bool {
+pub(crate) fn retry_due(task: &TaskRecord, config: &Config) -> bool {
     let Ok(updated_at) = DateTime::parse_from_rfc3339(&task.updated_at) else {
         return true;
     };
@@ -521,7 +521,7 @@ fn commit_raw_manifest(
     )
 }
 
-fn commit_authoritative_file(
+pub(crate) fn commit_authoritative_file(
     repository: &Path,
     file_path: &Path,
     config: &Config,

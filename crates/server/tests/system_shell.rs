@@ -51,6 +51,7 @@ async fn health_is_public_and_status_requires_bearer() {
     ));
     let app = create_router(
         system.config.clone(),
+        system.repository.clone(),
         system.token.clone(),
         system.store.clone(),
         ingestion,
@@ -105,6 +106,7 @@ async fn authenticated_status_and_embedded_frontend_are_served() {
     ));
     let app = create_router(
         system.config.clone(),
+        system.repository.clone(),
         system.token.clone(),
         system.store.clone(),
         ingestion,
@@ -157,6 +159,7 @@ async fn openapi_schema_is_authenticated_and_served() {
     ));
     let app = create_router(
         system.config.clone(),
+        system.repository,
         system.token,
         system.store.clone(),
         ingestion,

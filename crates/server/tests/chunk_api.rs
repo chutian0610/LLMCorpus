@@ -47,7 +47,7 @@ async fn chunks_are_inspectable_and_citation_errors_are_explicit() {
         store.clone(),
         storage,
     ));
-    let app = create_router(config, token.clone(), store.clone(), ingestion);
+    let app = create_router(config, &repository, token.clone(), store.clone(), ingestion);
     fs::write(
         repository.join("raw-inbox/example.md"),
         "# Example\n\nFirst evidence.\n\n## Details\n\nSecond evidence.\n",
