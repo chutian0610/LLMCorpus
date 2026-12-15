@@ -257,7 +257,7 @@ async fn a_reviewer_can_approve_a_proposal_and_promote_one_candidate() {
     assert_eq!(assertions["data"].as_array().unwrap().len(), 1);
     assert_eq!(assertions["data"][0]["candidate_id"], candidate_id.as_str());
 
-    let page_id = approved["data"]["page_id"].as_str().unwrap();
+    let page_id = approved["data"]["object_id"].as_str().unwrap();
     let page =
         std::fs::read_to_string(system.repository.join("wiki").join(format!("{page_id}.md")))
             .unwrap();

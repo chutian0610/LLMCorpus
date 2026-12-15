@@ -1,5 +1,6 @@
 pub mod chunks;
 pub mod config;
+pub mod edits;
 pub mod extraction;
 pub mod git;
 pub mod ids;
@@ -24,6 +25,11 @@ pub use config::{
     QueryAgentFramework, RuntimeConfig, Sensitivity, SensitivityConfig, SyncConfig, TasksConfig,
     ToolConfig, ToolsConfig, WebDavConfig,
 };
+pub use edits::{
+    ASSERTION_STATUSES, EditError, EditObservation, EditOutcome, EditScanReport, EditState,
+    EditValidation, HumanEditService, OBJECT_STATUSES, QuarantineRecord, ValidationProblem,
+    WATCHED_DIRECTORIES,
+};
 pub use extraction::{
     CandidateAssertion, CandidateRelationship, ExtractionRecord, ExtractionReport,
     ExtractionService, IngestionModelClient, ModelCompletionRequest, ModelCompletionResponse,
@@ -35,9 +41,9 @@ pub use ingestion::{RawIngestionReport, RawIngestionService};
 pub use knowledge_index::{KnowledgeIndex, RebuildReport};
 pub use proposals::{
     ApplicationResult, ApplyFault, AssertionRecord, CandidatePromotionRequest, CandidateRecord,
-    ObjectRecord, ProposalApplication, ProposalApplicationOutcome, ProposalDocument, ProposalError,
-    ProposalFrontmatter, ProposalKind, ProposalRecord, ProposalService, ProposalStatus,
-    ProposalTarget, ProposalView,
+    HumanEditRequest, ObjectRecord, ProposalApplication, ProposalApplicationOutcome,
+    ProposalDocument, ProposalError, ProposalFrontmatter, ProposalKind, ProposalRecord,
+    ProposalService, ProposalStatus, ProposalTarget, ProposalView,
 };
 pub use reading::{
     AssertionView, ChunkLineage, ChunkView, CitationAnchor, ObjectView, PageView,
