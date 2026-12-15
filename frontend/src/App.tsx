@@ -58,8 +58,9 @@ type CandidateAssertion = {
 
 type CandidateRelationship = {
   candidate_relationship_id: string;
-  from_page_id: string;
+  from_page_id: string | null;
   to_page_id: string | null;
+  from_page_title: string;
   to_page_title: string;
   relation_type: string;
   confidence: number;
@@ -268,8 +269,10 @@ export default function App() {
               <article key={candidate.candidate_relationship_id}>
                 <span>{`Confidence ${candidate.confidence.toFixed(2)}`}</span>
                 <span>{`Relation ${candidate.relation_type}`}</span>
-                <span>{`From ${candidate.from_page_id}`}</span>
-                <span>{`Target ${candidate.to_page_id ?? candidate.to_page_title}`}</span>
+                <span>{`From ${candidate.from_page_title}`}</span>
+                <span>{`From ID ${candidate.from_page_id ?? "unresolved"}`}</span>
+                <span>{`Target ${candidate.to_page_title}`}</span>
+                <span>{`Target ID ${candidate.to_page_id ?? "unresolved"}`}</span>
               </article>
             ))}
             <h4>Related Wiki Pages</h4>

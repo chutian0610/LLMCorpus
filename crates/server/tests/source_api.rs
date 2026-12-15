@@ -15,14 +15,12 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 struct TestModelClient {
-    response: Mutex<Option<String>>,
     calls: Mutex<usize>,
 }
 
 impl TestModelClient {
-    fn new(response: String) -> Self {
+    fn new() -> Self {
         Self {
-            response: Mutex::new(Some(response)),
             calls: Mutex::new(0),
         }
     }
@@ -31,12 +29,33 @@ impl TestModelClient {
 impl IngestionModelClient for TestModelClient {
     fn complete(
         &self,
-        _request: &ModelCompletionRequest,
+        request: &ModelCompletionRequest,
     ) -> Result<ModelCompletionResponse, anyhow::Error> {
         *self.calls.lock().unwrap() += 1;
-        let Some(content) = self.response.lock().unwrap().take() else {
-            anyhow::bail!("model already consumed");
-        };
+        let citation = first_chunk_citation(&request.user_prompt)?;
+        let content = json!({
+            "title": "Example Evidence",
+            "source_reference": "example.md",
+            "language": "en",
+            "summary": "Governed summary.",
+            "key_points": ["A stable key point."],
+            "structure": "One heading and one paragraph.",
+            "candidate_assertions": [{
+                "text": "First evidence is present.",
+                "confidence": 0.8,
+                "classification": "claim",
+                "citations": [citation]
+            }],
+            "candidate_relationships": [{
+                "from_page_title": "Example Evidence",
+                "to_page_title": "Related Topic",
+                "relation_type": "related",
+                "confidence": 0.6,
+                "citations": [citation]
+            }],
+            "candidate_classifications": ["technical-reference"]
+        })
+        .to_string();
         Ok(ModelCompletionResponse {
             content: content.clone(),
             response_text: content,
@@ -47,6 +66,29 @@ impl IngestionModelClient for TestModelClient {
             },
         })
     }
+}
+
+fn first_chunk_citation(prompt: &str) -> Result<Value, anyhow::Error> {
+    let chunk_set_id = prompt
+        .split("chunk_set_id=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .ok_or_else(|| anyhow::anyhow!("prompt is missing a chunk_set_id reference"))?;
+    let chunk_id = prompt
+        .split("chunk_id=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .ok_or_else(|| anyhow::anyhow!("prompt is missing a chunk_id reference"))?;
+    let content_sha256 = prompt
+        .split("content_sha256=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .ok_or_else(|| anyhow::anyhow!("prompt is missing a content_sha256 reference"))?;
+    Ok(json!({
+        "chunk_set_id": chunk_set_id,
+        "chunk_id": chunk_id,
+        "content_sha256": content_sha256
+    }))
 }
 
 #[tokio::test]
@@ -105,6 +147,11 @@ async fn source_and_extraction_records_are_inspectable() {
     let store = RuntimeStore::open(&config.runtime.home).unwrap();
     let token = "{{SECRET_jkr8f2wi}}".to_string();
     std::fs::write(
+        repository.join("wiki/page_01EXAMPLEULID00000000.md"),
+        "---\npage_id: page_01EXAMPLEULID00000000\ntitle: Related Topic\nstatus: active\n---\n\n# Related Topic\n\n## Summary\n\nTopic summary.\n",
+    )
+    .unwrap();
+    std::fs::write(
         repository.join("raw-inbox/example.md"),
         "# Example\n\nFirst evidence.\n",
     )
@@ -125,20 +172,7 @@ async fn source_and_extraction_records_are_inspectable() {
             repository.clone(),
             config.clone(),
             store.clone(),
-            Arc::new(TestModelClient::new(
-                json!({
-                    "title": "Example Evidence",
-                    "source_reference": "example.md",
-                    "language": "en",
-                    "summary": "Governed summary.",
-                    "key_points": ["A stable key point."],
-                    "structure": "One heading and one paragraph.",
-                    "candidate_assertions": [],
-                    "candidate_relationships": [],
-                    "candidate_classifications": ["technical-reference"]
-                })
-                .to_string(),
-            )),
+            Arc::new(TestModelClient::new()),
         )),
     );
 
@@ -152,7 +186,10 @@ async fn source_and_extraction_records_are_inspectable() {
     let extraction = request(app.clone(), "POST", "/api/v1/extraction/run", &token, None).await;
     assert_eq!(extraction.0, StatusCode::OK);
     let report: Value = serde_json::from_slice(&extraction.1).unwrap();
-    assert_eq!(report["data"]["processed"][0]["state"], "completed");
+    assert_eq!(
+        report["data"]["processed"][0]["state"], "completed",
+        "report: {report}"
+    );
 
     let sources = request(app.clone(), "GET", "/api/v1/sources", &token, None).await;
     assert_eq!(sources.0, StatusCode::OK);
@@ -180,6 +217,20 @@ async fn source_and_extraction_records_are_inspectable() {
         detail["data"]["extraction_record"]["input_chunks"][0]["chunk_id"],
         chunk["chunk_id"]
     );
+    assert_eq!(
+        detail["data"]["source"]["candidate_relationships"][0]["to_page_id"],
+        "page_01EXAMPLEULID00000000"
+    );
+    assert_eq!(
+        detail["data"]["source"]["candidate_relationships"][0]["from_page_id"],
+        Value::Null
+    );
+    assert!(
+        detail["data"]["source"]["candidate_assertions"][0]["candidate_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("cad_")
+    );
 
     let records = request(
         app.clone(),
@@ -192,6 +243,9 @@ async fn source_and_extraction_records_are_inspectable() {
     assert_eq!(records.0, StatusCode::OK);
     let records: Value = serde_json::from_slice(&records.1).unwrap();
     assert_eq!(records["data"].as_array().unwrap().len(), 1);
+
+    let unauthorized = request(app, "GET", "/api/v1/sources", "wrong-token", None).await;
+    assert_eq!(unauthorized.0, StatusCode::UNAUTHORIZED);
 }
 
 type RequestResponse = (StatusCode, axum::body::Bytes);

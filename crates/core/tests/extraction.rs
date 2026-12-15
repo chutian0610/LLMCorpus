@@ -218,6 +218,40 @@ fn backdate_attempt(system: &TestSystem) {
 #[test]
 fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
     let system = test_system(&[]);
+    std::fs::write(
+        system.repository.join("wiki/page_01EXAMPLEULID00000000.md"),
+        "---\npage_id: page_01EXAMPLEULID00000000\ntitle: Related Topic\nstatus: active\n---\n\n# Related Topic\n\n## Summary\n\nTopic summary.\n\n## Assertions\n\n_None_\n\n## Relationships\n\n_None_\n\n## Disputes\n\n_None_\n\n## Sources\n\n_None_\n",
+    )
+    .unwrap();
+    let committed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&system.repository)
+        .args([
+            "-c",
+            "user.name=LLMCorpus Tests",
+            "-c",
+            "user.email=tests@local",
+            "add",
+            "wiki/page_01EXAMPLEULID00000000.md",
+        ])
+        .output()
+        .unwrap();
+    assert!(committed.status.success());
+    let committed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&system.repository)
+        .args([
+            "-c",
+            "user.name=LLMCorpus Tests",
+            "-c",
+            "user.email=tests@local",
+            "commit",
+            "-m",
+            "chore(wiki): add related topic page",
+        ])
+        .output()
+        .unwrap();
+    assert!(committed.status.success());
     let chunks = ingest(&system);
     let client = Arc::new(DeterministicModelClient::new(vec![Ok(valid_output(
         &chunks,
@@ -251,6 +285,15 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
         source.candidate_relationships[0].to_page_title,
         "Related Topic"
     );
+    assert_eq!(
+        source.candidate_relationships[0].to_page_id.as_deref(),
+        Some("page_01EXAMPLEULID00000000")
+    );
+    assert_eq!(
+        source.candidate_relationships[0].from_page_title,
+        "Example Evidence"
+    );
+    assert_eq!(source.candidate_relationships[0].from_page_id, None);
 
     let page_path = system
         .repository
@@ -267,6 +310,8 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
     ] {
         assert!(page.contains(heading), "missing {heading}");
     }
+    assert!(page.contains("`page_01EXAMPLEULID00000000` (Related Topic)"));
+    assert!(page.contains("Example Evidence (unresolved)"));
 
     let records = system.store.list_extraction_records().unwrap();
     assert_eq!(records.len(), 1);
@@ -471,5 +516,45 @@ fn intercepted_content_dead_letters_without_dispatch() {
                 .unwrap()
                 .contains("sensitivity interception")
     }));
+    assert_eq!(client.call_count(), 1);
+}
+
+#[test]
+fn candidates_may_share_one_evidence_reference() {
+    let system = test_system(&[]);
+    let chunks = ingest(&system);
+    let citation = json!({
+        "chunk_set_id": chunks[0]["chunk_set_id"],
+        "chunk_id": chunks[0]["chunk_id"],
+        "content_sha256": chunks[0]["content_sha256"]
+    });
+    let output = json!({
+        "title": "Example Evidence",
+        "source_reference": "example.md",
+        "language": "en",
+        "summary": "Shared evidence summary.",
+        "key_points": ["The same chunk supports two candidates."],
+        "structure": "One heading and one paragraph.",
+        "candidate_assertions": [{
+            "text": "The example contains first evidence.",
+            "confidence": 0.9,
+            "classification": "claim",
+            "citations": [citation]
+        }],
+        "candidate_relationships": [{
+            "from_page_title": "Example Evidence",
+            "to_page_title": "Related Topic",
+            "relation_type": "related",
+            "confidence": 0.7,
+            "citations": [citation]
+        }],
+        "candidate_classifications": ["technical-reference"]
+    })
+    .to_string();
+    let client = Arc::new(DeterministicModelClient::new(vec![Ok(output)]));
+    let service = extraction_service(&system, client.clone());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let report = runtime.block_on(service.run_once()).unwrap();
+    assert_eq!(report.processed[0].state, "completed");
     assert_eq!(client.call_count(), 1);
 }

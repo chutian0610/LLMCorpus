@@ -99,7 +99,20 @@ describe("system status", () => {
                 lifecycle_status: "new",
               },
             ],
-            candidate_relationships: [],
+            candidate_relationships: [
+              {
+                candidate_relationship_id: "crel_01EXAMPLEULID0000000000",
+                from_page_id: null,
+                to_page_id: "page_01EXAMPLEULID00000000",
+                from_page_title: "Example Evidence",
+                to_page_title: "Related Topic",
+                relation_type: "related",
+                confidence: 0.6,
+                citations: [],
+                extraction_record_id: "ext_01EXAMPLEULID000000000000",
+                lifecycle_status: "new",
+              },
+            ],
             candidate_classifications: ["technical-reference"],
           },
         ],
@@ -191,6 +204,8 @@ describe("system status", () => {
     expect(screen.getByText("Classification claim")).toBeVisible();
     expect(screen.getByText("Evidence chunk_01EXAMPLEULID0000000000")).toBeVisible();
     expect(screen.getByText("technical-reference")).toBeVisible();
+    expect(screen.getByText("Target ID page_01EXAMPLEULID00000000")).toBeVisible();
+    expect(screen.getByText("From ID unresolved")).toBeVisible();
     expect(screen.getByText("Extraction records")).toBeVisible();
     expect(screen.getByText("ext_01EXAMPLEULID000000000000")).toBeVisible();
     expect(screen.getByText("State completed")).toBeVisible();

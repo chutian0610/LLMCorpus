@@ -14,6 +14,50 @@ const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
 pub const RUNTIME_SCHEMA_VERSION: i32 = 3;
 
+const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
+                    CREATE TABLE IF NOT EXISTS sources (
+                        source_id TEXT PRIMARY KEY,
+                        original_raw_id TEXT NOT NULL UNIQUE,
+                        readable_raw_id TEXT NOT NULL,
+                        chunk_set_id TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        lifecycle_status TEXT NOT NULL,
+                        extraction_status TEXT NOT NULL,
+                        extraction_record_id TEXT,
+                        summary TEXT NOT NULL,
+                        key_points_json TEXT NOT NULL,
+                        structure TEXT NOT NULL,
+                        candidate_assertions_json TEXT NOT NULL,
+                        candidate_relationships_json TEXT NOT NULL,
+                        candidate_classifications_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS extraction_records (
+                        extraction_id TEXT PRIMARY KEY,
+                        source_id TEXT,
+                        raw_id TEXT NOT NULL,
+                        chunk_set_id TEXT NOT NULL,
+                        model TEXT NOT NULL,
+                        prompt_template_id TEXT NOT NULL,
+                        prompt_template_sha256 TEXT NOT NULL,
+                        prompt_schema_version TEXT NOT NULL,
+                        input_chunks_json TEXT NOT NULL,
+                        output_sha256 TEXT,
+                        prompt_tokens INTEGER,
+                        completion_tokens INTEGER,
+                        total_tokens INTEGER,
+                        started_at TEXT NOT NULL,
+                        completed_at TEXT,
+                        attempt_count INTEGER NOT NULL,
+                        state TEXT NOT NULL,
+                        error TEXT,
+                        prompt_path TEXT NOT NULL,
+                        response_path TEXT NOT NULL,
+                        normalized_output_json TEXT
+                    );
+"#;
+
 #[derive(Clone)]
 pub struct RuntimeStore {
     pub(crate) runtime_home: PathBuf,
@@ -39,7 +83,7 @@ impl RuntimeStore {
             .map_err(other_error)?;
         if found == 0 {
             connection
-                .execute_batch(
+                .execute_batch(&format!(
                     r#"
                     CREATE TABLE schema_metadata (
                         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -94,50 +138,11 @@ impl RuntimeStore {
                     );
                     CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks(chunk_set_id, ordinal);
                     CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
-                    CREATE TABLE IF NOT EXISTS sources (
-                        source_id TEXT PRIMARY KEY,
-                        original_raw_id TEXT NOT NULL UNIQUE,
-                        readable_raw_id TEXT NOT NULL,
-                        chunk_set_id TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        lifecycle_status TEXT NOT NULL,
-                        extraction_status TEXT NOT NULL,
-                        extraction_record_id TEXT,
-                        summary TEXT NOT NULL,
-                        key_points_json TEXT NOT NULL,
-                        structure TEXT NOT NULL,
-                        candidate_assertions_json TEXT NOT NULL,
-                        candidate_relationships_json TEXT NOT NULL,
-                        candidate_classifications_json TEXT NOT NULL,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS extraction_records (
-                        extraction_id TEXT PRIMARY KEY,
-                        source_id TEXT,
-                        raw_id TEXT NOT NULL,
-                        chunk_set_id TEXT NOT NULL,
-                        model TEXT NOT NULL,
-                        prompt_template_id TEXT NOT NULL,
-                        prompt_template_sha256 TEXT NOT NULL,
-                        prompt_schema_version TEXT NOT NULL,
-                        input_chunks_json TEXT NOT NULL,
-                        output_sha256 TEXT,
-                        prompt_tokens INTEGER,
-                        completion_tokens INTEGER,
-                        total_tokens INTEGER,
-                        started_at TEXT NOT NULL,
-                        completed_at TEXT,
-                        attempt_count INTEGER NOT NULL,
-                        state TEXT NOT NULL,
-                        error TEXT,
-                        prompt_path TEXT NOT NULL,
-                        response_path TEXT NOT NULL,
-                        normalized_output_json TEXT
-                    );
+                    {source_and_extraction_schema}
                     PRAGMA user_version = 3;
                     "#,
-                )
+                    source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
+                ))
                 .map_err(other_error)?;
         } else if found == 1 || found == 2 {
             let has_origin_json: bool = connection
@@ -155,7 +160,7 @@ impl RuntimeStore {
                 .map_err(other_error)?;
             }
             connection
-                .execute_batch(
+                .execute_batch(&format!(
                     r#"
                     CREATE TABLE IF NOT EXISTS chunk_sets (
                         chunk_set_id TEXT PRIMARY KEY,
@@ -181,50 +186,11 @@ impl RuntimeStore {
                     );
                     CREATE INDEX IF NOT EXISTS chunks_chunk_set_idx ON chunks(chunk_set_id, ordinal);
                     CREATE INDEX IF NOT EXISTS chunks_raw_idx ON chunks(original_raw_id);
-                    CREATE TABLE IF NOT EXISTS sources (
-                        source_id TEXT PRIMARY KEY,
-                        original_raw_id TEXT NOT NULL UNIQUE,
-                        readable_raw_id TEXT NOT NULL,
-                        chunk_set_id TEXT NOT NULL,
-                        title TEXT NOT NULL,
-                        lifecycle_status TEXT NOT NULL,
-                        extraction_status TEXT NOT NULL,
-                        extraction_record_id TEXT,
-                        summary TEXT NOT NULL,
-                        key_points_json TEXT NOT NULL,
-                        structure TEXT NOT NULL,
-                        candidate_assertions_json TEXT NOT NULL,
-                        candidate_relationships_json TEXT NOT NULL,
-                        candidate_classifications_json TEXT NOT NULL,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS extraction_records (
-                        extraction_id TEXT PRIMARY KEY,
-                        source_id TEXT,
-                        raw_id TEXT NOT NULL,
-                        chunk_set_id TEXT NOT NULL,
-                        model TEXT NOT NULL,
-                        prompt_template_id TEXT NOT NULL,
-                        prompt_template_sha256 TEXT NOT NULL,
-                        prompt_schema_version TEXT NOT NULL,
-                        input_chunks_json TEXT NOT NULL,
-                        output_sha256 TEXT,
-                        prompt_tokens INTEGER,
-                        completion_tokens INTEGER,
-                        total_tokens INTEGER,
-                        started_at TEXT NOT NULL,
-                        completed_at TEXT,
-                        attempt_count INTEGER NOT NULL,
-                        state TEXT NOT NULL,
-                        error TEXT,
-                        prompt_path TEXT NOT NULL,
-                        response_path TEXT NOT NULL,
-                        normalized_output_json TEXT
-                    );
+                    {source_and_extraction_schema}
                     PRAGMA user_version = 3;
                     "#,
-                )
+                    source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
+                ))
                 .map_err(other_error)?;
         } else if found != RUNTIME_SCHEMA_VERSION {
             return Err(ConfigError::Other(anyhow::anyhow!(

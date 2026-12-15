@@ -1,4 +1,8 @@
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use chrono::Utc;
 use rusqlite::OptionalExtension;
@@ -150,8 +154,9 @@ pub struct CandidateAssertion {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CandidateRelationship {
     pub candidate_relationship_id: String,
-    pub from_page_id: String,
+    pub from_page_id: Option<String>,
     pub to_page_id: Option<String>,
+    pub from_page_title: String,
     pub to_page_title: String,
     pub relation_type: String,
     pub confidence: f64,
@@ -250,12 +255,74 @@ struct ModelRelationship {
     citations: Vec<CitationReference>,
 }
 
+struct SourceBuildContext<'a> {
+    raw: &'a RawRecord,
+    chunk_set: &'a ChunkSetRecord,
+    output: &'a ModelExtractionOutput,
+    wiki_pages: &'a WikiPageIndex,
+    source_id: &'a str,
+    extraction_id: &'a str,
+    timestamp: &'a str,
+}
+
 pub struct ExtractionService {
     repository: PathBuf,
     config: Config,
     store: RuntimeStore,
     client: Arc<dyn IngestionModelClient>,
     run_lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+#[derive(Debug, Default)]
+struct WikiPageIndex {
+    pages_by_title: HashMap<String, String>,
+}
+
+impl WikiPageIndex {
+    fn load(repository: &Path) -> Result<Self, ConfigError> {
+        let mut index = Self::default();
+        let wiki_dir = repository.join("wiki");
+        if !wiki_dir.exists() {
+            return Ok(index);
+        }
+        for entry in std::fs::read_dir(&wiki_dir).map_err(other_error)? {
+            let path = entry.map_err(other_error)?.path();
+            if !path.extension().is_some_and(|extension| extension == "md") {
+                continue;
+            }
+            let Some(page_id) = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+            else {
+                continue;
+            };
+            let content = std::fs::read_to_string(&path).map_err(other_error)?;
+            let title = wiki_page_title(&content).unwrap_or_else(|| page_id.clone());
+            index
+                .pages_by_title
+                .insert(title.to_ascii_lowercase(), page_id);
+        }
+        Ok(index)
+    }
+
+    fn resolve(&self, title: &str) -> Option<String> {
+        self.pages_by_title
+            .get(&title.trim().to_ascii_lowercase())
+            .cloned()
+    }
+}
+
+fn wiki_page_title(content: &str) -> Option<String> {
+    let content = content.trim();
+    let rest = content
+        .strip_prefix("---\n")
+        .or_else(|| content.strip_prefix("---\r\n"))?;
+    let end = rest.find("\n---")?;
+    let frontmatter: serde_yaml::Value = serde_yaml::from_str(&rest[..end]).ok()?;
+    frontmatter
+        .get("title")
+        .and_then(|value| value.as_str())
+        .map(str::to_string)
 }
 
 impl ExtractionService {
@@ -523,14 +590,16 @@ impl ExtractionService {
         let source_id = StableId::generate("src_")?;
         let normalized_output_json = serde_json::to_string(&output).map_err(other_error)?;
         let completed_at = Utc::now().to_rfc3339();
-        let source_record = self.build_source(
+        let wiki_pages = WikiPageIndex::load(&self.repository)?;
+        let source_record = self.build_source(&SourceBuildContext {
             raw,
-            &chunk_set,
-            &output,
-            source_id.as_str(),
-            extraction_id.as_str(),
-            &completed_at,
-        )?;
+            chunk_set: &chunk_set,
+            output: &output,
+            wiki_pages: &wiki_pages,
+            source_id: source_id.as_str(),
+            extraction_id: extraction_id.as_str(),
+            timestamp: &completed_at,
+        })?;
         let prompt_path = self
             .runtime_model_path("prompts", extraction_id.as_str())
             .await?;
@@ -750,16 +819,9 @@ impl ExtractionService {
         Ok(path)
     }
 
-    fn build_source(
-        &self,
-        raw: &RawRecord,
-        chunk_set: &ChunkSetRecord,
-        output: &ModelExtractionOutput,
-        source_id: &str,
-        extraction_id: &str,
-        timestamp: &str,
-    ) -> Result<SourceRecord, ConfigError> {
-        let assertions = output
+    fn build_source(&self, context: &SourceBuildContext<'_>) -> Result<SourceRecord, ConfigError> {
+        let assertions = context
+            .output
             .candidate_assertions
             .iter()
             .map(|candidate| {
@@ -769,45 +831,47 @@ impl ExtractionService {
                     confidence: candidate.confidence,
                     classification: candidate.classification.trim().to_string(),
                     citations: candidate.citations.clone(),
-                    extraction_record_id: extraction_id.to_string(),
+                    extraction_record_id: context.extraction_id.to_string(),
                     lifecycle_status: "new".to_string(),
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;
-        let relationships = output
+        let relationships = context
+            .output
             .candidate_relationships
             .iter()
             .map(|candidate| {
                 Ok(CandidateRelationship {
                     candidate_relationship_id: StableId::generate("crel_")?.as_str().to_string(),
-                    from_page_id: source_id.to_string(),
-                    to_page_id: None,
+                    from_page_id: context.wiki_pages.resolve(&candidate.from_page_title),
+                    to_page_id: context.wiki_pages.resolve(&candidate.to_page_title),
+                    from_page_title: candidate.from_page_title.trim().to_string(),
                     to_page_title: candidate.to_page_title.trim().to_string(),
                     relation_type: candidate.relation_type.trim().to_string(),
                     confidence: candidate.confidence,
                     citations: candidate.citations.clone(),
-                    extraction_record_id: extraction_id.to_string(),
+                    extraction_record_id: context.extraction_id.to_string(),
                     lifecycle_status: "new".to_string(),
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;
         Ok(SourceRecord {
-            source_id: source_id.to_string(),
-            original_raw_id: raw.raw_id.clone(),
-            readable_raw_id: raw.raw_id.clone(),
-            chunk_set_id: chunk_set.chunk_set_id.clone(),
-            title: output.title.trim().to_string(),
+            source_id: context.source_id.to_string(),
+            original_raw_id: context.raw.raw_id.clone(),
+            readable_raw_id: context.raw.raw_id.clone(),
+            chunk_set_id: context.chunk_set.chunk_set_id.clone(),
+            title: context.output.title.trim().to_string(),
             lifecycle_status: "active".to_string(),
             extraction_status: "completed".to_string(),
-            extraction_record_id: extraction_id.to_string(),
-            summary: output.summary.trim().to_string(),
-            key_points: output.key_points.clone(),
-            structure: output.structure.trim().to_string(),
+            extraction_record_id: context.extraction_id.to_string(),
+            summary: context.output.summary.trim().to_string(),
+            key_points: context.output.key_points.clone(),
+            structure: context.output.structure.trim().to_string(),
             candidate_assertions: assertions,
             candidate_relationships: relationships,
-            candidate_classifications: output.candidate_classifications.clone(),
-            created_at: timestamp.to_string(),
-            updated_at: timestamp.to_string(),
+            candidate_classifications: context.output.candidate_classifications.clone(),
+            created_at: context.timestamp.to_string(),
+            updated_at: context.timestamp.to_string(),
         })
     }
 
@@ -1095,7 +1159,6 @@ fn validate_output(
         .iter()
         .map(|chunk| chunk.chunk_id.clone())
         .collect::<HashSet<_>>();
-    let mut references = Vec::new();
     for assertion in &output.candidate_assertions {
         if assertion.text.trim().is_empty()
             || assertion.classification.trim().is_empty()
@@ -1123,7 +1186,7 @@ fn validate_output(
         if !supported {
             anyhow::bail!("candidate assertion is not supported by a cited chunk span");
         }
-        references.extend(assertion.citations.iter().cloned());
+        validate_citation_set(&assertion.citations, chunk_set, &chunk_ids, store)?;
     }
     for relationship in &output.candidate_relationships {
         if relationship.from_page_title.trim().is_empty()
@@ -1134,9 +1197,18 @@ fn validate_output(
         {
             anyhow::bail!("candidate relationship is unsupported or has invalid citations");
         }
-        references.extend(relationship.citations.iter().cloned());
+        validate_citation_set(&relationship.citations, chunk_set, &chunk_ids, store)?;
     }
-    for reference in &references {
+    Ok(())
+}
+
+fn validate_citation_set(
+    citations: &[CitationReference],
+    chunk_set: &ChunkSetRecord,
+    chunk_ids: &HashSet<String>,
+    store: &RuntimeStore,
+) -> Result<(), anyhow::Error> {
+    for reference in citations {
         if reference.chunk_set_id != chunk_set.chunk_set_id
             || !chunk_ids.contains(&reference.chunk_id)
         {
@@ -1144,7 +1216,7 @@ fn validate_output(
         }
     }
     store
-        .validate_citations(&references)
+        .validate_citations(citations)
         .map_err(|error| anyhow::anyhow!(error.to_string()))
 }
 
@@ -1234,16 +1306,43 @@ fn render_source_page(source: &SourceRecord) -> String {
             page.push_str(&format!(
                 "- `{}`: {} → {} ({}, confidence {:.2}, lifecycle {})\n",
                 candidate.candidate_relationship_id,
-                candidate.from_page_id,
-                candidate.to_page_title,
+                render_page_endpoint(
+                    candidate.from_page_id.as_deref(),
+                    &candidate.from_page_title
+                ),
+                render_page_endpoint(candidate.to_page_id.as_deref(), &candidate.to_page_title),
                 candidate.relation_type,
                 candidate.confidence,
                 candidate.lifecycle_status
             ));
         }
     }
-    page.push_str("\n## Related Wiki Pages\n_None_\n");
+    page.push_str("\n## Related Wiki Pages\n");
+    let related_pages = source
+        .candidate_relationships
+        .iter()
+        .filter_map(|candidate| {
+            candidate
+                .to_page_id
+                .as_ref()
+                .map(|page_id| format!("- `{page_id}` ({})\n", candidate.to_page_title))
+        })
+        .collect::<Vec<_>>();
+    if related_pages.is_empty() {
+        page.push_str("_None_\n");
+    } else {
+        for entry in related_pages {
+            page.push_str(&entry);
+        }
+    }
     page
+}
+
+fn render_page_endpoint(page_id: Option<&str>, title: &str) -> String {
+    match page_id {
+        Some(page_id) => format!("`{page_id}` ({title})"),
+        None => format!("{title} (unresolved)"),
+    }
 }
 
 fn parse_source_manifest(content: &str) -> Result<SourceManifest, ConfigError> {
