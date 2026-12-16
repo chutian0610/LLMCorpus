@@ -23,7 +23,7 @@ use crate::{
     relationships::{GraphRequest, build_graph},
     repo::ConfigError,
     runtime::{
-        QueryAttemptedRetrieval, QueryCitation, QueryRunRecord, QueryTokenUsage,
+        QueryAttemptedRetrieval, QueryCitation, QueryFlowSession, QueryRunRecord, QueryTokenUsage,
         QueryToolInvocation, RuntimeStore, SaveQueryRunRecord,
     },
     search::SearchQuery,
@@ -219,7 +219,7 @@ impl graph_flow::SessionStorage for SQLiteSessionStorage {
             .store
             .get_query_flow_session(&session.id)
             .map_err(|error| graph_flow::GraphError::StorageError(error.to_string()))?
-            .map(|(_, _, _, _, version)| version);
+            .map(|session| session.version);
         if existing_version.is_some_and(|version| version != session.version) {
             return Err(graph_flow::GraphError::SessionConflict(format!(
                 "session {} stored version {} does not match {}",
@@ -246,14 +246,14 @@ impl graph_flow::SessionStorage for SQLiteSessionStorage {
     }
 
     async fn get(&self, session_id: &str) -> graph_flow::Result<Option<graph_flow::Session>> {
-        let Some((_, _, _, serialized, _)) = self
+        let Some(QueryFlowSession { context_json, .. }) = self
             .store
             .get_query_flow_session(session_id)
             .map_err(|error| graph_flow::GraphError::StorageError(error.to_string()))?
         else {
             return Ok(None);
         };
-        serde_json::from_str(&serialized)
+        serde_json::from_str(context_json.as_str())
             .map(Some)
             .map_err(|error| graph_flow::GraphError::StorageError(error.to_string()))
     }
@@ -887,30 +887,29 @@ impl QueryService {
         }
         let mut candidate_assertions: Vec<(String, Option<String>, Vec<String>)> = Vec::new();
         for hit in search_results.groups.iter().flat_map(|group| &group.hits) {
-            if let Some(assertion_id) = &hit.assertion_id {
-                if let Ok(assertion_value) = self
+            if let Some(assertion_id) = &hit.assertion_id
+                && let Ok(assertion_value) = self
                     .execute_run_tool(state.clone(), QueryTool::ReadAssertion, assertion_id)
                     .await
-                {
-                    candidate_assertions.push((
-                        assertion_value["assertion_id"]
-                            .as_str()
-                            .unwrap_or(assertion_id)
-                            .to_string(),
-                        assertion_value["source_id"].as_str().map(String::from),
-                        assertion_value["citations"]
-                            .as_array()
-                            .map(|citations| {
-                                citations
-                                    .iter()
-                                    .filter_map(|citation| {
-                                        citation["chunk_id"].as_str().map(String::from)
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default(),
-                    ));
-                }
+            {
+                candidate_assertions.push((
+                    assertion_value["assertion_id"]
+                        .as_str()
+                        .unwrap_or(assertion_id)
+                        .to_string(),
+                    assertion_value["source_id"].as_str().map(String::from),
+                    assertion_value["citations"]
+                        .as_array()
+                        .map(|citations| {
+                            citations
+                                .iter()
+                                .filter_map(|citation| {
+                                    citation["chunk_id"].as_str().map(String::from)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                ));
             }
         }
         for group in &search_results.groups {

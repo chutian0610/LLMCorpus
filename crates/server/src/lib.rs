@@ -114,6 +114,12 @@ pub struct StartQueryRequest {
     pub limits: Option<QueryLimits>,
 }
 
+pub struct QueryRouterServices {
+    pub extraction: Arc<ExtractionService>,
+    pub proposal_service: Arc<ProposalService>,
+    pub query: Arc<QueryService>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateRelationshipProposalRequest {
     pub candidate_relationship_id: String,
@@ -184,9 +190,11 @@ pub fn create_router(
         token,
         store,
         ingestion,
-        extraction,
-        proposal_service,
-        query,
+        QueryRouterServices {
+            extraction,
+            proposal_service,
+            query,
+        },
     )
 }
 
@@ -215,9 +223,11 @@ pub fn create_router_with_extraction(
         token,
         store,
         ingestion,
-        extraction,
-        proposal_service,
-        query,
+        QueryRouterServices {
+            extraction,
+            proposal_service,
+            query,
+        },
     )
 }
 
@@ -227,9 +237,7 @@ pub fn create_router_with_query(
     token: impl Into<String>,
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
-    extraction: Arc<ExtractionService>,
-    proposal_service: Arc<ProposalService>,
-    query: Arc<QueryService>,
+    services: QueryRouterServices,
 ) -> Router {
     let repository = repository.into();
     let reading = Arc::new(ReadingService::new(repository.clone(), store.clone()));
@@ -245,12 +253,12 @@ pub fn create_router_with_query(
         repository: repository.clone(),
         store,
         ingestion,
-        extraction,
-        proposals: proposal_service,
+        extraction: services.extraction,
+        proposals: services.proposal_service,
         reading,
         knowledge,
         edits,
-        query,
+        query: services.query,
     };
     let api = Router::new()
         .route("/api/v1/status", get(status))

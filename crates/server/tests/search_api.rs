@@ -12,7 +12,8 @@ use llmcorpus_core::{
     WikiPageDocument, WikiPageSource, initialize_repository, render_source_page, render_wiki_page,
 };
 use llmcorpus_server::{
-    AUTHORIZATION_PREFIX, create_router_with_extraction, create_router_with_query,
+    AUTHORIZATION_PREFIX, QueryRouterServices, create_router_with_extraction,
+    create_router_with_query,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -252,18 +253,20 @@ fn query_app(
         token.to_string(),
         system.store.clone(),
         ingestion,
-        Arc::new(ExtractionService::new(
-            system.repository.clone(),
-            system.config.clone(),
-            system.store.clone(),
-            Arc::new(TestModelClient),
-        )),
-        Arc::new(ProposalService::new(
-            system.repository.clone(),
-            system.config.clone(),
-            system.store.clone(),
-        )),
-        query,
+        QueryRouterServices {
+            extraction: Arc::new(ExtractionService::new(
+                system.repository.clone(),
+                system.config.clone(),
+                system.store.clone(),
+                Arc::new(TestModelClient),
+            )),
+            proposal_service: Arc::new(ProposalService::new(
+                system.repository.clone(),
+                system.config.clone(),
+                system.store.clone(),
+            )),
+            query,
+        },
     )
 }
 

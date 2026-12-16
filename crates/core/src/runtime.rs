@@ -642,6 +642,15 @@ pub struct QueryAttemptedRetrieval {
     pub session_id: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct QueryFlowSession {
+    pub graph_id: String,
+    pub current_task_id: String,
+    pub status_message: Option<String>,
+    pub context_json: String,
+    pub version: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QueryTokenUsage {
     pub prompt_tokens: u32,
@@ -970,7 +979,7 @@ impl RuntimeStore {
     pub fn get_query_flow_session(
         &self,
         session_id: &str,
-    ) -> Result<Option<(String, String, Option<String>, String, u64)>, ConfigError> {
+    ) -> Result<Option<QueryFlowSession>, ConfigError> {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .query_row(
@@ -978,13 +987,13 @@ impl RuntimeStore {
                  FROM query_flow_sessions WHERE session_id = ?1",
                 [session_id],
                 |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get(3)?,
-                        row.get::<_, i64>(4)?.max(0) as u64,
-                    ))
+                    Ok(QueryFlowSession {
+                        graph_id: row.get(0)?,
+                        current_task_id: row.get(1)?,
+                        status_message: row.get(2)?,
+                        context_json: row.get(3)?,
+                        version: row.get::<_, i64>(4)?.max(0) as u64,
+                    })
                 },
             )
             .optional()
