@@ -1,0 +1,41 @@
+crates/core/src/query.rs
+  s_00dfe67c56b6f7::t_1af843ff62118e 249
+  s_00dfe67c56b6f7::t_5e47fe7d842e82 890-891
+  s_00dfe67c56b6f7::t_5e5470ad777de6 26,894-912
+  s_00dfe67c56b6f7::t_ca96c43929f715 222
+  s_00dfe67c56b6f7::t_412cdc025a7da0 256
+crates/core/src/runtime.rs
+  s_00dfe67c56b6f7::t_b8b6e38130db1d 982,990-996
+  s_00dfe67c56b6f7::t_0417961906a727 645-653
+crates/server/src/lib.rs
+  s_00dfe67c56b6f7::t_ab77d345c0b975 117-122,193-197,226-230,240,256-257,261
+crates/server/tests/search_api.rs
+  s_00dfe67c56b6f7::t_4147ed42f4777e 15-16,256-269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c67d633034b659fe6d79d40739e582b84e11d7b6",
+  "prompts": {},
+  "sessions": {
+    "s_00dfe67c56b6f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27900-d9a1-7f70-ab60-282e5dee2d2c",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0417961906a727": 4,
+    "t_1af843ff62118e": 4,
+    "t_412cdc025a7da0": 4,
+    "t_4147ed42f4777e": 4,
+    "t_5e47fe7d842e82": 4,
+    "t_5e5470ad777de6": 4,
+    "t_ab77d345c0b975": 4,
+    "t_b8b6e38130db1d": 4,
+    "t_ca96c43929f715": 4
+  }
+}
