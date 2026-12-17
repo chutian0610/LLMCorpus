@@ -82,7 +82,19 @@ const feedbackConfirmation = {
     proposal_id: "proposal_01EXAMPLEULID00000000",
     scope_warning: null,
   },
-  proposal: null,
+  proposal: {
+    proposal_id: "proposal_01EXAMPLEULID00000000",
+    status: "proposed",
+    target: {
+      object_id: "page_01EXAMPLEULID0000000000",
+      object_title: "Raft Page",
+      object_type: "wiki_page",
+      file_path: null,
+      new_object: false,
+      candidate_status_before: "new",
+      assertion_id: null,
+    },
+  },
 };
 
 function envelope(data: unknown, status = 200) {
@@ -128,6 +140,7 @@ describe("governed query", () => {
 
     expect(await screen.findByText("Interaction captured")).toBeVisible();
     expect(screen.getByText("Candidate cad_01EXAMPLEULID0000000000")).toBeVisible();
+    expect(screen.getByText("Candidate status new")).toBeVisible();
     expect(
       screen.getByText("Proposal proposal_01EXAMPLEULID00000000"),
     ).toBeVisible();

@@ -145,6 +145,7 @@ type ProposalTarget = {
   object_type: string;
   file_path: string | null;
   new_object: boolean;
+  candidate_status_before: string | null;
   assertion_id: string | null;
 };
 
@@ -323,7 +324,7 @@ type FeedbackConfirmation = {
     proposal_id: string | null;
     scope_warning: string | null;
   };
-  proposal: Proposal | null;
+  proposal: Pick<Proposal, "proposal_id" | "status" | "target"> | null;
 };
 
 type CitationAnchor = {
@@ -1180,9 +1181,17 @@ export default function App() {
                   {`Extraction ${confirmFeedbackMutation.data.extraction.feedback_extraction_id} ${confirmFeedbackMutation.data.extraction.state}`}
                 </span>
                 {confirmFeedbackMutation.data.extraction.candidate_id ? (
-                  <span>
-                    {`Candidate ${confirmFeedbackMutation.data.extraction.candidate_id}`}
-                  </span>
+                  <>
+                    <span>
+                      {`Candidate ${confirmFeedbackMutation.data.extraction.candidate_id}`}
+                    </span>
+                    <span>
+                      {`Candidate status ${
+                        confirmFeedbackMutation.data.proposal?.target
+                          .candidate_status_before ?? "unknown"
+                      }`}
+                    </span>
+                  </>
                 ) : null}
                 {confirmFeedbackMutation.data.extraction.proposal_id ? (
                   <span>

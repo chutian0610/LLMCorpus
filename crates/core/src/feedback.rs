@@ -431,3 +431,37 @@ fn hash_text(value: &str) -> String {
     hasher.update(value.as_bytes());
     format!("sha256:{:x}", hasher.finalize())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::FeedbackAction;
+
+    #[test]
+    fn recognizes_the_complete_controlled_action_vocabulary() {
+        let actions = [
+            (FeedbackAction::Correction, "correction"),
+            (FeedbackAction::Contradiction, "contradiction"),
+            (FeedbackAction::NewClaim, "new_claim"),
+            (FeedbackAction::NewPageCandidate, "new_page_candidate"),
+            (FeedbackAction::MergeCandidate, "merge_candidate"),
+            (FeedbackAction::SplitCandidate, "split_candidate"),
+            (FeedbackAction::ScopeIssue, "scope_issue"),
+        ];
+        for (action, name) in actions {
+            assert_eq!(action.as_str(), name);
+            assert_eq!(FeedbackAction::parse(name), Some(action));
+        }
+        assert_eq!(FeedbackAction::parse("chat_message"), None);
+    }
+
+    #[test]
+    fn only_claim_shaping_actions_require_a_candidate() {
+        assert!(FeedbackAction::Correction.requires_candidate());
+        assert!(FeedbackAction::NewClaim.requires_candidate());
+        assert!(FeedbackAction::NewPageCandidate.requires_candidate());
+        assert!(!FeedbackAction::Contradiction.requires_candidate());
+        assert!(!FeedbackAction::MergeCandidate.requires_candidate());
+        assert!(!FeedbackAction::SplitCandidate.requires_candidate());
+        assert!(!FeedbackAction::ScopeIssue.requires_candidate());
+    }
+}
