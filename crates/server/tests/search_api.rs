@@ -5,11 +5,12 @@ use axum::{
     http::{Request, StatusCode},
 };
 use llmcorpus_core::{
-    AssertionBlock, ChunkSetManifest, Config, ExtractionService, IngestionModelClient,
-    MemoryStorage, ModelCompletionRequest, ModelCompletionResponse, ModelUsage, ProposalService,
-    QueryModelClient, QueryModelResponse, QueryService, QueryTokenUsage, RawBlobStorage,
-    RawIngestionService, RawOrigin, RawRecord, RuntimeStore, SourceRecord, StableId,
-    WikiPageDocument, WikiPageSource, initialize_repository, render_source_page, render_wiki_page,
+    AssertionBlock, ChunkSetManifest, Config, ExtractionService, FeedbackService,
+    IngestionModelClient, MemoryStorage, ModelCompletionRequest, ModelCompletionResponse,
+    ModelUsage, ProposalService, QueryModelClient, QueryModelResponse, QueryService,
+    QueryTokenUsage, RawBlobStorage, RawIngestionService, RawOrigin, RawRecord, RuntimeStore,
+    SourceRecord, StableId, WikiPageDocument, WikiPageSource, initialize_repository,
+    render_source_page, render_wiki_page,
 };
 use llmcorpus_server::{
     AUTHORIZATION_PREFIX, QueryRouterServices, create_router_with_extraction,
@@ -40,6 +41,45 @@ impl IngestionModelClient for TestModelClient {
 
 struct TestQueryModelClient {
     observed_output_limit: Arc<std::sync::atomic::AtomicU32>,
+}
+
+struct TestFeedbackModelClient {
+    candidate: bool,
+}
+
+impl IngestionModelClient for TestFeedbackModelClient {
+    fn complete(
+        &self,
+        _request: &ModelCompletionRequest,
+    ) -> Result<ModelCompletionResponse, anyhow::Error> {
+        let content = if self.candidate {
+            serde_json::json!({
+                "action": "new_claim",
+                "candidate_assertion": {
+                    "text": "Feedback can add a governed new claim candidate.",
+                    "classification": "claim",
+                    "confidence": 0.8,
+                    "citation_id": 1
+                },
+                "scope_warning": null
+            })
+        } else {
+            serde_json::json!({
+                "action": "scope_issue",
+                "scope_warning": "The feedback identifies a missing source scope."
+            })
+        };
+        let content = content.to_string();
+        Ok(ModelCompletionResponse {
+            response_text: content.clone(),
+            content,
+            usage: ModelUsage {
+                prompt_tokens: 11,
+                completion_tokens: 4,
+                total_tokens: 15,
+            },
+        })
+    }
 }
 
 #[async_trait::async_trait]
@@ -266,6 +306,67 @@ fn query_app(
                 system.store.clone(),
             )),
             query,
+            feedback: Arc::new(FeedbackService::new(
+                system.repository.clone(),
+                system.config.clone(),
+                system.store.clone(),
+                Arc::new(ProposalService::new(
+                    system.repository.clone(),
+                    system.config.clone(),
+                    system.store.clone(),
+                )),
+                Arc::new(TestFeedbackModelClient { candidate: false }),
+            )),
+        },
+    )
+}
+
+fn feedback_app(system: &TestSystem, token: &str, candidate: bool) -> axum::Router {
+    let storage: Arc<dyn RawBlobStorage> = Arc::new(MemoryStorage::new());
+    let ingestion = Arc::new(RawIngestionService::new(
+        system.repository.clone(),
+        system.config.clone(),
+        system.store.clone(),
+        storage,
+    ));
+    let proposal_service = Arc::new(ProposalService::new(
+        system.repository.clone(),
+        system.config.clone(),
+        system.store.clone(),
+    ));
+    let query = Arc::new(
+        QueryService::new(
+            system.repository.clone(),
+            system.config.clone(),
+            system.store.clone(),
+            Arc::new(TestQueryModelClient {
+                observed_output_limit: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+            }),
+        )
+        .unwrap(),
+    );
+    create_router_with_query(
+        system.config.clone(),
+        system.repository.clone(),
+        token.to_string(),
+        system.store.clone(),
+        ingestion,
+        QueryRouterServices {
+            extraction: Arc::new(ExtractionService::new(
+                system.repository.clone(),
+                system.config.clone(),
+                system.store.clone(),
+                Arc::new(TestModelClient),
+            )),
+            proposal_service: proposal_service.clone(),
+            query,
+            feedback: Arc::new(FeedbackService::new(
+                system.repository.clone(),
+                system.config.clone(),
+                system.store.clone(),
+                proposal_service,
+                Arc::new(TestFeedbackModelClient { candidate }),
+            )),
         },
     )
 }
@@ -524,6 +625,198 @@ async fn the_query_endpoint_returns_a_governed_evidence_bundle() {
     assert_eq!(stored.0, StatusCode::OK);
     let stored: Value = serde_json::from_slice(&stored.1).unwrap();
     assert_eq!(stored["data"]["run_id"], run["run_id"]);
+}
+
+async fn run_governed_query(app: axum::Router, token: &str) -> Value {
+    let response = request(
+        app,
+        "POST",
+        "/api/v1/query",
+        token,
+        Some(Json(serde_json::json!({
+            "query": "Raft",
+            "filters": {"max_sensitivity": "local-only"}
+        }))),
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::CREATED);
+    let payload: Value = serde_json::from_slice(&response.1).unwrap();
+    assert_eq!(payload["data"]["state"], "answered");
+    payload["data"].clone()
+}
+
+#[tokio::test]
+async fn ordinary_queries_capture_no_feedback_until_the_user_confirms() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let _ = write_corpus(&system, "Raft");
+    let app = feedback_app(&system, &token, true);
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+    let run = run_governed_query(app.clone(), &token).await;
+    let response = request(
+        app,
+        "GET",
+        &format!(
+            "/api/v1/query/runs/{}/feedback",
+            run["run_id"].as_str().unwrap()
+        ),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::OK);
+    let payload: Value = serde_json::from_slice(&response.1).unwrap();
+    assert_eq!(payload["data"]["interactions"].as_array().unwrap().len(), 0);
+    assert_eq!(payload["data"]["extractions"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn confirmed_feedback_creates_an_immutable_raw_and_a_reviewable_candidate() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let (_, _, _) = write_corpus(&system, "Raft");
+    let app = feedback_app(&system, &token, true);
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+    let run = run_governed_query(app.clone(), &token).await;
+    let run_id = run["run_id"].as_str().unwrap();
+    let response = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/query/runs/{run_id}/feedback"),
+        &token,
+        Some(Json(serde_json::json!({
+            "feedback_action": "new_claim",
+            "feedback_text": "Add the missing claim about governed feedback.",
+            "actor": "local-user"
+        }))),
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::CREATED);
+    let payload: Value = serde_json::from_slice(&response.1).unwrap();
+    let confirmation = &payload["data"];
+    assert_eq!(confirmation["interaction"]["feedback_action"], "new_claim");
+    assert!(confirmation["interaction"]["content_sha256"].is_string());
+    assert_eq!(confirmation["extraction"]["state"], "completed");
+    assert_eq!(confirmation["extraction"]["attempt_count"], 1);
+    assert!(confirmation["extraction"]["input_sha256"].is_string());
+    assert!(confirmation["extraction"]["output_sha256"].is_string());
+    assert!(
+        confirmation["extraction"]["candidate_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("cad_")
+    );
+    let proposal_id = confirmation["extraction"]["proposal_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(proposal_id.starts_with("proposal_"));
+    assert_eq!(
+        confirmation["proposal"]["kind"],
+        "candidate_assertion_promotion"
+    );
+    assert_eq!(confirmation["proposal"]["status"], "proposed");
+
+    let duplicate = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/query/runs/{run_id}/feedback"),
+        &token,
+        Some(Json(serde_json::json!({
+            "feedback_action": "new_claim",
+            "feedback_text": "Add the missing claim about governed feedback."
+        }))),
+    )
+    .await;
+    assert_eq!(duplicate.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let approved = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/proposals/{proposal_id}/approve"),
+        &token,
+        Some(Json(serde_json::json!({"actor": "reviewer"}))),
+    )
+    .await;
+    assert_eq!(approved.0, StatusCode::OK);
+    let approved: Value = serde_json::from_slice(&approved.1).unwrap();
+    assert_eq!(approved["data"]["result"], "applied");
+}
+
+#[tokio::test]
+async fn feedback_citing_outside_the_bundle_fails_without_a_candidate() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let (_, _, _) = write_corpus(&system, "Raft");
+    let app = feedback_app(&system, &token, false);
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+    let run = run_governed_query(app.clone(), &token).await;
+    let response = request(
+        app.clone(),
+        "POST",
+        &format!(
+            "/api/v1/query/runs/{}/feedback",
+            run["run_id"].as_str().unwrap()
+        ),
+        &token,
+        Some(Json(serde_json::json!({
+            "feedback_action": "new_claim",
+            "feedback_text": "This model response cites outside the bundle."
+        }))),
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let stored = request(
+        app,
+        "GET",
+        &format!(
+            "/api/v1/query/runs/{}/feedback",
+            run["run_id"].as_str().unwrap()
+        ),
+        &token,
+        None,
+    )
+    .await;
+    let stored: Value = serde_json::from_slice(&stored.1).unwrap();
+    assert_eq!(stored["data"]["interactions"].as_array().unwrap().len(), 1);
+    let extraction = &stored["data"]["extractions"][0];
+    assert_eq!(extraction["state"], "failed");
+    assert!(extraction["candidate_id"].is_null());
+    assert!(extraction["proposal_id"].is_null());
+}
+
+#[tokio::test]
+async fn scope_feedback_is_audited_without_a_knowledge_candidate() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let (_, _, _) = write_corpus(&system, "Raft");
+    let app = feedback_app(&system, &token, false);
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+    let run = run_governed_query(app.clone(), &token).await;
+    let response = request(
+        app.clone(),
+        "POST",
+        &format!(
+            "/api/v1/query/runs/{}/feedback",
+            run["run_id"].as_str().unwrap()
+        ),
+        &token,
+        Some(Json(serde_json::json!({
+            "feedback_action": "scope_issue",
+            "feedback_text": "The answer did not include the operational scope."
+        }))),
+    )
+    .await;
+    assert_eq!(response.0, StatusCode::CREATED);
+    let payload: Value = serde_json::from_slice(&response.1).unwrap();
+    assert_eq!(payload["data"]["extraction"]["state"], "completed");
+    assert_eq!(
+        payload["data"]["extraction"]["scope_warning"],
+        "The feedback identifies a missing source scope."
+    );
+    assert!(payload["data"]["extraction"]["candidate_id"].is_null());
+    assert!(payload["data"]["extraction"]["proposal_id"].is_null());
+    assert!(payload["data"]["proposal"].is_null());
 }
 
 async fn request(

@@ -2,6 +2,7 @@ pub mod chunks;
 pub mod config;
 pub mod edits;
 pub mod extraction;
+pub mod feedback;
 pub mod git;
 pub mod ids;
 pub mod ingestion;
@@ -39,6 +40,10 @@ pub use extraction::{
     ModelUsage, OpenAiCompatibleModelClient, PROMPT_SCHEMA_VERSION, PROMPT_TEMPLATE,
     PROMPT_TEMPLATE_ID, SourceManifest, SourceRecord, parse_source_manifest, render_source_page,
 };
+pub use feedback::{
+    ConfirmFeedbackRequest, FEEDBACK_PROMPT_SCHEMA_VERSION, FEEDBACK_PROMPT_TEMPLATE,
+    FEEDBACK_PROMPT_TEMPLATE_ID, FeedbackAction, FeedbackConfirmation, FeedbackService,
+};
 pub use ids::StableId;
 pub use ingestion::{RawIngestionReport, RawIngestionService};
 pub use knowledge_index::{KnowledgeIndex, RebuildReport};
@@ -64,8 +69,10 @@ pub use relationships::{
     render_relationship, validate_relation_type,
 };
 pub use repo::{ConfigError, api_token_path, generate_api_token, initialize_repository};
-pub use runtime::QueryTokenUsage;
-pub use runtime::{DaemonLock, RawOrigin, RawRecord, RuntimeStatus, RuntimeStore};
+pub use runtime::{
+    DaemonLock, FeedbackExtraction, InteractionRaw, QueryTokenUsage, RawOrigin, RawRecord,
+    RuntimeStatus, RuntimeStore,
+};
 pub use search::{
     DEFAULT_SEARCH_STATUSES, SearchDocument, SearchGroup, SearchHit, SearchQuery, SearchResults,
 };

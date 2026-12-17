@@ -10,7 +10,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
     CandidatePromotionRequest, CandidateRelationshipPromotionRequest, Config, ExtractionService,
-    GraphRequest, HumanEditService, KnowledgeIndex, OpenAiCompatibleModelClient,
+    FeedbackService, GraphRequest, HumanEditService, KnowledgeIndex, OpenAiCompatibleModelClient,
     OpenAiCompatibleQueryModelClient, ProposalError, ProposalKind, ProposalService, ProposalStatus,
     QueryRequest, QueryService, RawIngestionService, ReadingService, RuntimeStore, SearchQuery,
     Sensitivity, build_graph,
@@ -37,6 +37,7 @@ pub struct AppState {
     knowledge: Arc<KnowledgeIndex>,
     edits: Arc<HumanEditService>,
     query: Arc<QueryService>,
+    feedback: Arc<FeedbackService>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,6 +119,14 @@ pub struct QueryRouterServices {
     pub extraction: Arc<ExtractionService>,
     pub proposal_service: Arc<ProposalService>,
     pub query: Arc<QueryService>,
+    pub feedback: Arc<FeedbackService>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConfirmFeedbackApiRequest {
+    pub feedback_action: String,
+    pub feedback_text: String,
+    pub actor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -184,6 +193,15 @@ pub fn create_router(
         )
         .expect("query service construction is valid"),
     );
+    let feedback = Arc::new(FeedbackService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+        proposal_service.clone(),
+        Arc::new(OpenAiCompatibleModelClient::new(
+            config.model.endpoint.clone(),
+        )),
+    ));
     create_router_with_query(
         config,
         repository,
@@ -194,6 +212,7 @@ pub fn create_router(
             extraction,
             proposal_service,
             query,
+            feedback,
         },
     )
 }
@@ -217,6 +236,15 @@ pub fn create_router_with_extraction(
         )
         .expect("query service construction is valid"),
     );
+    let feedback = Arc::new(FeedbackService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+        proposal_service.clone(),
+        Arc::new(OpenAiCompatibleModelClient::new(
+            config.model.endpoint.clone(),
+        )),
+    ));
     create_router_with_query(
         config,
         repository,
@@ -227,6 +255,7 @@ pub fn create_router_with_extraction(
             extraction,
             proposal_service,
             query,
+            feedback,
         },
     )
 }
@@ -259,6 +288,7 @@ pub fn create_router_with_query(
         knowledge,
         edits,
         query: services.query,
+        feedback: services.feedback,
     };
     let api = Router::new()
         .route("/api/v1/status", get(status))
@@ -305,6 +335,10 @@ pub fn create_router_with_query(
         .route("/api/v1/graph", get(graph))
         .route("/api/v1/query", post(start_query))
         .route("/api/v1/query/runs/{run_id}", get(query_run))
+        .route(
+            "/api/v1/query/runs/{run_id}/feedback",
+            get(query_feedback).post(confirm_feedback),
+        )
         .route("/api/v1/openapi.json", get(openapi))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -846,6 +880,64 @@ async fn query_run(State(state): State<AppState>, Path(run_id): Path<String>) ->
         ),
         Err(error) => error_response(
             "QUERY_RUN_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn confirm_feedback(
+    State(state): State<AppState>,
+    Path(run_id): Path<String>,
+    Json(request): Json<ConfirmFeedbackApiRequest>,
+) -> Response {
+    match state
+        .feedback
+        .confirm(
+            &run_id,
+            llmcorpus_core::ConfirmFeedbackRequest {
+                feedback_action: request.feedback_action,
+                feedback_text: request.feedback_text,
+                actor: request.actor,
+            },
+        )
+        .await
+    {
+        Ok(confirmation) => envelope(
+            json!({
+                "data": serde_json::to_value(confirmation).unwrap_or(Value::Null),
+                "error": Value::Null
+            }),
+            StatusCode::CREATED,
+        ),
+        Err(error) => error_response(
+            "FEEDBACK_CAPTURE_FAILED",
+            &error.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    }
+}
+
+async fn query_feedback(State(state): State<AppState>, Path(run_id): Path<String>) -> Response {
+    if state.store.get_query_run(&run_id).ok().flatten().is_none() {
+        return error_response(
+            "QUERY_RUN_NOT_FOUND",
+            "Query Run does not exist",
+            StatusCode::NOT_FOUND,
+        );
+    }
+    let result = (|| -> Result<serde_json::Value, llmcorpus_core::ConfigError> {
+        let interactions = state.store.list_interaction_raws_for_run(&run_id)?;
+        let extractions = state.store.list_feedback_extractions_for_run(&run_id)?;
+        Ok(json!({ "interactions": interactions, "extractions": extractions }))
+    })();
+    match result {
+        Ok(data) => envelope(
+            json!({ "data": data, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "FEEDBACK_UNAVAILABLE",
             &error.to_string(),
             StatusCode::INTERNAL_SERVER_ERROR,
         ),

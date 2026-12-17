@@ -614,6 +614,74 @@
           "500": {"$ref": "#/components/responses/InternalServerError"}
         }
       }
+    },
+    "/api/v1/query/runs/{run_id}/feedback": {
+      "get": {
+        "operationId": "getQueryFeedback",
+        "summary": "List confirmed Interaction Raw records and Feedback Extraction records",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The governed feedback records"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      },
+      "post": {
+        "operationId": "confirmFeedback",
+        "summary": "Confirm feedback, capture one immutable Interaction Raw, and run governed extraction",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["feedback_action", "feedback_text"],
+                "properties": {
+                  "feedback_action": {
+                    "type": "string",
+                    "enum": [
+                      "correction",
+                      "contradiction",
+                      "new_claim",
+                      "new_page_candidate",
+                      "merge_candidate",
+                      "split_candidate",
+                      "scope_issue"
+                    ]
+                  },
+                  "feedback_text": {"type": "string", "minLength": 1},
+                  "actor": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {"description": "The Interaction Raw, extraction result, and linked Proposal"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "422": {"description": "The feedback or model output failed governed validation"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
     }
   },
   "components": {
