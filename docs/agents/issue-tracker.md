@@ -14,6 +14,15 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 
+## Completing an implementation issue
+
+Before closing an implementation issue:
+
+1. Update every satisfied acceptance checkbox in the issue body to `[x]`.
+2. Leave a closing comment with the implementation commit, verification commands or test evidence, and green CI run URL.
+3. If acceptance work remains, create a follow-up issue first, add the appropriate blocking edge, and link it from the closing comment.
+4. Close the issue only when its stated acceptance criteria are complete; leave it open if any criterion is unresolved.
+
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
