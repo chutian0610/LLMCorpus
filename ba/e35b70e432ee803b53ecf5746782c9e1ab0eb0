@@ -1,0 +1,26 @@
+AGENTS.md
+  s_00dfe67c56b6f7::t_4a719d5fbb10a0 5-8
+docs/agents/issue-tracker.md
+  s_00dfe67c56b6f7::t_4a719d5fbb10a0 17-25
+scripts/check.sh
+  s_00dfe67c56b6f7::t_4a719d5fbb10a0 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "bae35b70e432ee803b53ecf5746782c9e1ab0eb0",
+  "prompts": {},
+  "sessions": {
+    "s_00dfe67c56b6f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27900-d9a1-7f70-ab60-282e5dee2d2c",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_4a719d5fbb10a0": 9
+  }
+}
