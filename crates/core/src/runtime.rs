@@ -13,7 +13,7 @@ use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 7;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 8;
 
 const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                     CREATE TABLE IF NOT EXISTS sources (
@@ -219,6 +219,48 @@ const QUERY_SCHEMA_SQL: &str = r#"
                         ON query_tool_invocations(run_id, sequence_number);
 "#;
 
+const FEEDBACK_SCHEMA_SQL: &str = r#"
+                    CREATE TABLE IF NOT EXISTS interaction_raws (
+                        interaction_id TEXT PRIMARY KEY,
+                        run_id TEXT NOT NULL REFERENCES query_runs(run_id),
+                        session_id TEXT,
+                        feedback_action TEXT NOT NULL,
+                        content_sha256 TEXT NOT NULL UNIQUE,
+                        record_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS interaction_raws_run_idx
+                        ON interaction_raws(run_id, created_at);
+                    CREATE TABLE IF NOT EXISTS feedback_extractions (
+                        feedback_extraction_id TEXT PRIMARY KEY,
+                        interaction_id TEXT NOT NULL REFERENCES interaction_raws(interaction_id),
+                        run_id TEXT NOT NULL REFERENCES query_runs(run_id),
+                        feedback_action TEXT NOT NULL,
+                        model TEXT NOT NULL,
+                        prompt_template_id TEXT NOT NULL,
+                        prompt_template_sha256 TEXT NOT NULL,
+                        prompt_schema_version TEXT NOT NULL,
+                        input_sha256 TEXT NOT NULL,
+                        output_sha256 TEXT,
+                        prompt_tokens INTEGER,
+                        completion_tokens INTEGER,
+                        total_tokens INTEGER,
+                        attempt_count INTEGER NOT NULL,
+                        state TEXT NOT NULL,
+                        error TEXT,
+                        candidate_id TEXT,
+                        proposal_id TEXT,
+                        scope_warning TEXT,
+                        prompt_path TEXT NOT NULL,
+                        response_path TEXT NOT NULL,
+                        normalized_output_json TEXT,
+                        started_at TEXT NOT NULL,
+                        completed_at TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS feedback_extractions_interaction_idx
+                        ON feedback_extractions(interaction_id, started_at);
+"#;
+
 #[derive(Clone)]
 pub struct RuntimeStore {
     pub(crate) runtime_home: PathBuf,
@@ -304,13 +346,15 @@ impl RuntimeStore {
                     {search_schema}
                     {relationship_schema}
                     {query_schema}
-                    PRAGMA user_version = 7;
+                    {feedback_schema}
+                    PRAGMA user_version = 8;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
+                    feedback_schema = FEEDBACK_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 1 || found == 2 {
@@ -360,13 +404,15 @@ impl RuntimeStore {
                     {search_schema}
                     {relationship_schema}
                     {query_schema}
-                    PRAGMA user_version = 7;
+                    {feedback_schema}
+                    PRAGMA user_version = 8;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
+                    feedback_schema = FEEDBACK_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 3 {
@@ -377,12 +423,14 @@ impl RuntimeStore {
                     {search_schema}
                     {relationship_schema}
                     {query_schema}
-                    PRAGMA user_version = 7;
+                    {feedback_schema}
+                    PRAGMA user_version = 8;
                     "#,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
+                    feedback_schema = FEEDBACK_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 4 {
@@ -393,11 +441,13 @@ impl RuntimeStore {
                     {search_schema}
                     {relationship_schema}
                     {query_schema}
-                    PRAGMA user_version = 7;
+                    {feedback_schema}
+                    PRAGMA user_version = 8;
                     "#,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
+                    feedback_schema = FEEDBACK_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 5 {
@@ -406,10 +456,12 @@ impl RuntimeStore {
                     r#"
                     {relationship_schema}
                     {query_schema}
-                    PRAGMA user_version = 7;
+                    {feedback_schema}
+                    PRAGMA user_version = 8;
                     "#,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
+                    feedback_schema = FEEDBACK_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 6 {
@@ -417,10 +469,27 @@ impl RuntimeStore {
                 .execute_batch(&format!(
                     r#"
                     {query_schema}
-                    PRAGMA user_version = 7;
+                    {feedback_schema}
+                    PRAGMA user_version = 8;
                     "#,
                     query_schema = QUERY_SCHEMA_SQL,
+                    feedback_schema = FEEDBACK_SCHEMA_SQL,
                 ))
+                .map_err(other_error)?;
+        } else if found == 7 {
+            connection
+                .execute_batch(FEEDBACK_SCHEMA_SQL)
+                .map_err(other_error)?;
+            connection
+                .execute(
+                    "UPDATE schema_metadata
+                     SET application_schema_version = 8, migration_name = 'add-governed-feedback'
+                     WHERE id = 1",
+                    [],
+                )
+                .map_err(other_error)?;
+            connection
+                .execute("PRAGMA user_version = 8", [])
                 .map_err(other_error)?;
         } else if found != RUNTIME_SCHEMA_VERSION {
             return Err(ConfigError::Other(anyhow::anyhow!(
@@ -649,6 +718,47 @@ pub struct QueryFlowSession {
     pub status_message: Option<String>,
     pub context_json: String,
     pub version: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InteractionRaw {
+    pub interaction_id: String,
+    pub run_id: String,
+    pub session_id: Option<String>,
+    pub question: String,
+    pub answer_markdown: Option<String>,
+    pub feedback_action: String,
+    pub feedback_text: String,
+    pub citations: Vec<QueryCitation>,
+    pub evidence_bundle_sha256: String,
+    pub content_sha256: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FeedbackExtraction {
+    pub feedback_extraction_id: String,
+    pub interaction_id: String,
+    pub run_id: String,
+    pub feedback_action: String,
+    pub model: String,
+    pub prompt_template_id: String,
+    pub prompt_template_sha256: String,
+    pub prompt_schema_version: String,
+    pub input_sha256: String,
+    pub output_sha256: Option<String>,
+    pub usage: Option<crate::extraction::ModelUsage>,
+    pub attempt_count: u32,
+    pub state: String,
+    pub error: Option<String>,
+    pub candidate_id: Option<String>,
+    pub proposal_id: Option<String>,
+    pub scope_warning: Option<String>,
+    pub prompt_path: String,
+    pub response_path: String,
+    pub normalized_output_json: Option<String>,
+    pub started_at: String,
+    pub completed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1010,6 +1120,209 @@ impl RuntimeStore {
             .map_err(other_error)?;
         Ok(())
     }
+}
+
+impl RuntimeStore {
+    pub fn save_interaction_raw(&self, record: &InteractionRaw) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let record_json = serde_json::to_string(record).map_err(other_error)?;
+        connection
+            .execute(
+                "INSERT INTO interaction_raws (
+                    interaction_id, run_id, session_id, feedback_action, content_sha256,
+                    record_json, created_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![
+                    record.interaction_id,
+                    record.run_id,
+                    record.session_id,
+                    record.feedback_action,
+                    record.content_sha256,
+                    record_json,
+                    record.created_at,
+                ],
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn get_interaction_raw(
+        &self,
+        interaction_id: &str,
+    ) -> Result<Option<InteractionRaw>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let record_json: Option<String> = connection
+            .query_row(
+                "SELECT record_json FROM interaction_raws WHERE interaction_id = ?1",
+                [interaction_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(other_error)?;
+        match record_json {
+            Some(record_json) => serde_json::from_str(&record_json).map_err(other_error),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_interaction_raws_for_run(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<InteractionRaw>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let mut statement = connection
+            .prepare(
+                "SELECT record_json FROM interaction_raws
+                 WHERE run_id = ?1 ORDER BY created_at, interaction_id",
+            )
+            .map_err(other_error)?;
+        let records = statement
+            .query_map([run_id], |row| row.get::<_, String>(0))
+            .map_err(other_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(other_error)?;
+        records
+            .iter()
+            .map(|record_json| serde_json::from_str(record_json).map_err(other_error))
+            .collect()
+    }
+
+    pub fn save_feedback_extraction(&self, record: &FeedbackExtraction) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let usage = record.usage;
+        connection
+            .execute(
+                "INSERT INTO feedback_extractions (
+                    feedback_extraction_id, interaction_id, run_id, feedback_action, model,
+                    prompt_template_id, prompt_template_sha256, prompt_schema_version,
+                    input_sha256, output_sha256, prompt_tokens, completion_tokens, total_tokens,
+                    attempt_count, state, error, candidate_id, proposal_id, scope_warning,
+                    prompt_path, response_path, normalized_output_json, started_at, completed_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
+                 ON CONFLICT(feedback_extraction_id) DO UPDATE SET
+                    output_sha256 = excluded.output_sha256,
+                    prompt_tokens = excluded.prompt_tokens,
+                    completion_tokens = excluded.completion_tokens,
+                    total_tokens = excluded.total_tokens,
+                    attempt_count = excluded.attempt_count,
+                    state = excluded.state,
+                    error = excluded.error,
+                    candidate_id = excluded.candidate_id,
+                    proposal_id = excluded.proposal_id,
+                    scope_warning = excluded.scope_warning,
+                    normalized_output_json = excluded.normalized_output_json,
+                    completed_at = excluded.completed_at",
+                rusqlite::params![
+                    record.feedback_extraction_id,
+                    record.interaction_id,
+                    record.run_id,
+                    record.feedback_action,
+                    record.model,
+                    record.prompt_template_id,
+                    record.prompt_template_sha256,
+                    record.prompt_schema_version,
+                    record.input_sha256,
+                    record.output_sha256,
+                    usage.map(|usage| usage.prompt_tokens),
+                    usage.map(|usage| usage.completion_tokens),
+                    usage.map(|usage| usage.total_tokens),
+                    record.attempt_count,
+                    record.state,
+                    record.error,
+                    record.candidate_id,
+                    record.proposal_id,
+                    record.scope_warning,
+                    record.prompt_path,
+                    record.response_path,
+                    record.normalized_output_json,
+                    record.started_at,
+                    record.completed_at,
+                ],
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn get_feedback_extraction(
+        &self,
+        feedback_extraction_id: &str,
+    ) -> Result<Option<FeedbackExtraction>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .query_row(
+                "SELECT feedback_extraction_id, interaction_id, run_id, feedback_action, model,
+                        prompt_template_id, prompt_template_sha256, prompt_schema_version,
+                        input_sha256, output_sha256, prompt_tokens, completion_tokens, total_tokens,
+                        attempt_count, state, error, candidate_id, proposal_id, scope_warning,
+                        prompt_path, response_path, normalized_output_json, started_at, completed_at
+                 FROM feedback_extractions WHERE feedback_extraction_id = ?1",
+                [feedback_extraction_id],
+                map_feedback_extraction,
+            )
+            .optional()
+            .map_err(other_error)
+    }
+
+    pub fn list_feedback_extractions_for_run(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<FeedbackExtraction>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let mut statement = connection
+            .prepare(
+                "SELECT feedback_extraction_id, interaction_id, run_id, feedback_action, model,
+                        prompt_template_id, prompt_template_sha256, prompt_schema_version,
+                        input_sha256, output_sha256, prompt_tokens, completion_tokens, total_tokens,
+                        attempt_count, state, error, candidate_id, proposal_id, scope_warning,
+                        prompt_path, response_path, normalized_output_json, started_at, completed_at
+                 FROM feedback_extractions WHERE run_id = ?1
+                 ORDER BY started_at, feedback_extraction_id",
+            )
+            .map_err(other_error)?;
+        let records = statement
+            .query_map([run_id], map_feedback_extraction)
+            .map_err(other_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(other_error)?;
+        Ok(records)
+    }
+}
+
+fn map_feedback_extraction(row: &rusqlite::Row<'_>) -> rusqlite::Result<FeedbackExtraction> {
+    let usage_prompt: Option<i64> = row.get(10)?;
+    let usage_completion: Option<i64> = row.get(11)?;
+    let usage_total: Option<i64> = row.get(12)?;
+    Ok(FeedbackExtraction {
+        feedback_extraction_id: row.get(0)?,
+        interaction_id: row.get(1)?,
+        run_id: row.get(2)?,
+        feedback_action: row.get(3)?,
+        model: row.get(4)?,
+        prompt_template_id: row.get(5)?,
+        prompt_template_sha256: row.get(6)?,
+        prompt_schema_version: row.get(7)?,
+        input_sha256: row.get(8)?,
+        output_sha256: row.get(9)?,
+        usage: usage_prompt.zip(usage_completion).zip(usage_total).map(
+            |((prompt_tokens, completion_tokens), total_tokens)| crate::extraction::ModelUsage {
+                prompt_tokens: prompt_tokens.max(0) as u32,
+                completion_tokens: completion_tokens.max(0) as u32,
+                total_tokens: total_tokens.max(0) as u32,
+            },
+        ),
+        attempt_count: row.get::<_, i64>(13)?.max(0) as u32,
+        state: row.get(14)?,
+        error: row.get(15)?,
+        candidate_id: row.get(16)?,
+        proposal_id: row.get(17)?,
+        scope_warning: row.get(18)?,
+        prompt_path: row.get(19)?,
+        response_path: row.get(20)?,
+        normalized_output_json: row.get(21)?,
+        started_at: row.get(22)?,
+        completed_at: row.get(23)?,
+    })
 }
 
 fn map_raw(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRecord> {

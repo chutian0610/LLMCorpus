@@ -308,6 +308,24 @@ type QueryRun = {
   tool_invocations: QueryToolInvocation[];
 };
 
+type FeedbackConfirmation = {
+  interaction: {
+    interaction_id: string;
+    run_id: string;
+    feedback_action: string;
+    feedback_text: string;
+    content_sha256: string;
+  };
+  extraction: {
+    feedback_extraction_id: string;
+    state: string;
+    candidate_id: string | null;
+    proposal_id: string | null;
+    scope_warning: string | null;
+  };
+  proposal: Proposal | null;
+};
+
 type CitationAnchor = {
   chunk_id: string;
   chunk_set_id: string | null;
@@ -518,6 +536,8 @@ export default function App() {
   const [graphRoot, setGraphRoot] = useState("");
   const [submittedGraphRoot, setSubmittedGraphRoot] = useState("");
   const [queryTerm, setQueryTerm] = useState("");
+  const [feedbackAction, setFeedbackAction] = useState("new_claim");
+  const [feedbackText, setFeedbackText] = useState("");
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
@@ -664,6 +684,11 @@ export default function App() {
     queryKey: ["search", submittedToken, submittedSearch],
     retry: false,
   });
+  const refreshKnowledge = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["proposals"] });
+    await queryClient.invalidateQueries({ queryKey: ["assertions"] });
+    await queryClient.invalidateQueries({ queryKey: ["sources"] });
+  };
   const queryMutation = useMutation({
     mutationFn: async (): Promise<QueryRun> => {
       const payload = await fetchEnvelope<QueryRun>(
@@ -677,6 +702,22 @@ export default function App() {
       );
       return payload.data as QueryRun;
     },
+  });
+  const confirmFeedbackMutation = useMutation({
+    mutationFn: async (runId: string): Promise<FeedbackConfirmation> => {
+      const payload = await fetchEnvelope<FeedbackConfirmation>(
+        `/api/v1/query/runs/${runId}/feedback`,
+        submittedToken,
+        "POST",
+        {
+          feedback_action: feedbackAction,
+          feedback_text: feedbackText,
+          actor: "local-user",
+        },
+      );
+      return payload.data as FeedbackConfirmation;
+    },
+    onSuccess: refreshKnowledge,
   });
   const readQuery = useQuery({
     enabled: selectedObject !== null && submittedToken.length > 0,
@@ -702,11 +743,6 @@ export default function App() {
     queryKey: ["read", submittedToken, selectedObject],
     retry: false,
   });
-  const refreshKnowledge = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["proposals"] });
-    await queryClient.invalidateQueries({ queryKey: ["assertions"] });
-    await queryClient.invalidateQueries({ queryKey: ["sources"] });
-  };
   const createProposalMutation = useMutation({
     mutationFn: async (candidateId: string) => {
       const payload = await fetchEnvelope<Proposal>(
@@ -1097,6 +1133,69 @@ export default function App() {
             <span>
               {`${queryMutation.data.token_usage.prompt_tokens} input / ${queryMutation.data.token_usage.completion_tokens} output / ${queryMutation.data.token_usage.total_tokens} total`}
             </span>
+            <h4>Confirm feedback</h4>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                confirmFeedbackMutation.mutate(queryMutation.data.run_id);
+              }}
+            >
+              <label htmlFor="feedback-action">Feedback action</label>
+              <select
+                id="feedback-action"
+                onChange={(event) => setFeedbackAction(event.target.value)}
+                value={feedbackAction}
+              >
+                <option value="correction">Correction</option>
+                <option value="contradiction">Contradiction</option>
+                <option value="new_claim">New claim</option>
+                <option value="new_page_candidate">New page candidate</option>
+                <option value="merge_candidate">Merge candidate</option>
+                <option value="split_candidate">Split candidate</option>
+                <option value="scope_issue">Scope issue</option>
+              </select>
+              <label htmlFor="feedback-text">Feedback</label>
+              <textarea
+                id="feedback-text"
+                onChange={(event) => setFeedbackText(event.target.value)}
+                value={feedbackText}
+              />
+              <button disabled={feedbackText.trim().length === 0} type="submit">
+                Confirm feedback
+              </button>
+            </form>
+            {confirmFeedbackMutation.isPending ? (
+              <p>Capturing governed feedback…</p>
+            ) : null}
+            {confirmFeedbackMutation.isError ? (
+              <pre role="alert">{String(confirmFeedbackMutation.error)}</pre>
+            ) : null}
+            {confirmFeedbackMutation.data ? (
+              <div>
+                <span>Interaction captured</span>
+                <span>
+                  {`Interaction ${confirmFeedbackMutation.data.interaction.interaction_id}`}
+                </span>
+                <span>
+                  {`Extraction ${confirmFeedbackMutation.data.extraction.feedback_extraction_id} ${confirmFeedbackMutation.data.extraction.state}`}
+                </span>
+                {confirmFeedbackMutation.data.extraction.candidate_id ? (
+                  <span>
+                    {`Candidate ${confirmFeedbackMutation.data.extraction.candidate_id}`}
+                  </span>
+                ) : null}
+                {confirmFeedbackMutation.data.extraction.proposal_id ? (
+                  <span>
+                    {`Proposal ${confirmFeedbackMutation.data.extraction.proposal_id}`}
+                  </span>
+                ) : null}
+                {confirmFeedbackMutation.data.extraction.scope_warning ? (
+                  <span>
+                    {`Scope warning ${confirmFeedbackMutation.data.extraction.scope_warning}`}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
           </article>
         ) : null}
       </section>

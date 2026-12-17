@@ -67,6 +67,24 @@ const chunkView = {
   },
 };
 
+const feedbackConfirmation = {
+  interaction: {
+    interaction_id: "ixraw_01EXAMPLEULID0000000000",
+    run_id: "query_01EXAMPLEULID0000000000",
+    feedback_action: "new_claim",
+    feedback_text: "Add the missing claim.",
+    content_sha256: "sha256:interaction",
+  },
+  extraction: {
+    feedback_extraction_id: "fext_01EXAMPLEULID0000000000",
+    state: "completed",
+    candidate_id: "cad_01EXAMPLEULID0000000000",
+    proposal_id: "proposal_01EXAMPLEULID00000000",
+    scope_warning: null,
+  },
+  proposal: null,
+};
+
 function envelope(data: unknown, status = 200) {
   return new Response(JSON.stringify({ data, error: null }), { status });
 }
@@ -76,6 +94,7 @@ describe("governed query", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/v1/query") return envelope(queryRun, 201);
+      if (url.endsWith("/feedback")) return envelope(feedbackConfirmation, 201);
       if (url.startsWith("/api/v1/chunks/")) return envelope(chunkView);
       if (url.includes("?")) return envelope([]);
       return envelope([]);
@@ -100,6 +119,18 @@ describe("governed query", () => {
     expect(screen.getByText("#1 search")).toBeVisible();
     expect(screen.getByText("full_text_search (internal_read_only)")).toBeVisible();
     expect(screen.getByText("10 input / 5 output / 15 total")).toBeVisible();
+
+    await userEvent.type(
+      screen.getByLabelText("Feedback"),
+      "Add the missing claim.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Confirm feedback" }));
+
+    expect(await screen.findByText("Interaction captured")).toBeVisible();
+    expect(screen.getByText("Candidate cad_01EXAMPLEULID0000000000")).toBeVisible();
+    expect(
+      screen.getByText("Proposal proposal_01EXAMPLEULID00000000"),
+    ).toBeVisible();
 
     await userEvent.click(
       screen.getByRole("button", { name: "Open chunk chunk_01EXAMPLEULID0000000000" }),
