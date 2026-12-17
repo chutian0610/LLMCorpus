@@ -2,6 +2,10 @@
 
 ## Agent skills
 
+### Repository checks
+
+Before pushing, run `bash scripts/check.sh`; it mirrors CI.
+
 ### Issue tracker
 
 GitHub Issues are the issue tracker; use the `gh` CLI. See `docs/agents/issue-tracker.md`.
