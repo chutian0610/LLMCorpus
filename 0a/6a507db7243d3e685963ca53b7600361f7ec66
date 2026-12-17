@@ -1,0 +1,89 @@
+frontend/dist/assets/index-C7XpJd9_.js
+  s_00dfe67c56b6f7::t_6cae343c2f8cef 1-9
+crates/core/src/runtime.rs
+  s_00dfe67c56b6f7::t_420de2a4513d93 1162,1164-1165
+  s_00dfe67c56b6f7::t_b2ce1c56918463 1163,1190,1308-1311
+  s_00dfe67c56b6f7::t_f3d3f96641d79c 723-758,760-763,1125-1153,1155-1161,1166-1189,1191-1307,1312-1326
+  s_00dfe67c56b6f7::t_29a4157077da50 759
+  s_00dfe67c56b6f7::t_0a91295b5988f7 1154
+  s_00dfe67c56b6f7::t_7edfb04c974e5d 16,222-261
+  s_00dfe67c56b6f7::t_fc6b29a48601fd 349-350,357,407-408,415,426-427,433,444-445,450,459-460,464,472-473,476,479-489
+  s_00dfe67c56b6f7::t_71277643d5acf1 490-493
+  s_00dfe67c56b6f7::t_dc681131f937c3 262-263
+  s_00dfe67c56b6f7::t_6921e738034dc0 1327
+frontend/src/App.tsx
+  s_00dfe67c56b6f7::t_76986e64224cbe 311-328,539-540,706-717,720-721,1136-1198
+  s_00dfe67c56b6f7::t_1d326243de5895 687-691,718
+  s_00dfe67c56b6f7::t_d4784ad3b7db6b 719
+crates/server/assets/openapi.json
+  s_00dfe67c56b6f7::t_06b9b98c0cda1c 617-684
+frontend/dist/index.html
+  s_00dfe67c56b6f7::t_6cae343c2f8cef 7
+crates/server/src/lib.rs
+  s_00dfe67c56b6f7::t_072331588b5328 889-893,906-934,939-946
+  s_00dfe67c56b6f7::t_98463972a270cf 40,122-129
+  s_00dfe67c56b6f7::t_2f706a26a38fe4 196-200,204,215,239-243,247,258,897
+  s_00dfe67c56b6f7::t_20372478907de8 13,894-896,898-905,935-938
+  s_00dfe67c56b6f7::t_9a08f2a6f10ecb 201-203,244-246
+  s_00dfe67c56b6f7::t_fba94555bba3e8 291,338-341
+crates/core/src/feedback.rs
+  s_00dfe67c56b6f7::t_f83688a544c663 1-4,6-93,95-103,105-249,260-263,266-271,277-282,293-319,326-328,332-352,356-374,391-433
+  s_00dfe67c56b6f7::t_420de2a4513d93 5,94,104,250-252,320-325
+  s_00dfe67c56b6f7::t_073e45a980f70c 253-259
+  s_00dfe67c56b6f7::t_b2ce1c56918463 264-265,272-276,283-292,329-331,353-355,375-390
+crates/server/tests/search_api.rs
+  s_00dfe67c56b6f7::t_6f3b713cf9963c 46-84,309-369
+  s_00dfe67c56b6f7::t_a1ddef1ee603b0 8-13,703-708
+  s_00dfe67c56b6f7::t_098b0a7daacf95 630-700,709-821
+  s_00dfe67c56b6f7::t_44655be3b4874b 701-702
+crates/core/src/lib.rs
+  s_00dfe67c56b6f7::t_4ddbc27e328d6f 5,43,46,72-75
+  s_00dfe67c56b6f7::t_b2ce1c56918463 44-45
+frontend/src/query.test.tsx
+  s_00dfe67c56b6f7::t_c862d252b3faf7 70-87,97,123-133
+  s_00dfe67c56b6f7::t_c299f424e7fdef 134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "0a6a507db7243d3e685963ca53b7600361f7ec66",
+  "prompts": {},
+  "sessions": {
+    "s_00dfe67c56b6f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27900-d9a1-7f70-ab60-282e5dee2d2c",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_06b9b98c0cda1c": 11,
+    "t_072331588b5328": 11,
+    "t_073e45a980f70c": 11,
+    "t_098b0a7daacf95": 11,
+    "t_0a91295b5988f7": 11,
+    "t_1d326243de5895": 11,
+    "t_20372478907de8": 11,
+    "t_29a4157077da50": 11,
+    "t_2f706a26a38fe4": 11,
+    "t_420de2a4513d93": 11,
+    "t_44655be3b4874b": 11,
+    "t_4ddbc27e328d6f": 11,
+    "t_6cae343c2f8cef": 11,
+    "t_6f3b713cf9963c": 11,
+    "t_71277643d5acf1": 11,
+    "t_76986e64224cbe": 11,
+    "t_7edfb04c974e5d": 11,
+    "t_98463972a270cf": 11,
+    "t_9a08f2a6f10ecb": 11,
+    "t_a1ddef1ee603b0": 11,
+    "t_b2ce1c56918463": 11,
+    "t_c862d252b3faf7": 11,
+    "t_f3d3f96641d79c": 11,
+    "t_f83688a544c663": 11,
+    "t_fba94555bba3e8": 11,
+    "t_fc6b29a48601fd": 11
+  }
+}
