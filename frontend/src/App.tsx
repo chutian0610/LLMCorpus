@@ -18,6 +18,28 @@ type RawRecord = {
   upload_state: string;
   lifecycle: string;
   deduplication_state: string;
+  residency?: RawResidency;
+};
+
+type RawResidency = {
+  raw_id: string;
+  local_resident: boolean | null;
+  remote_available: boolean | null;
+  restore_requested: string | null;
+  device_id: string;
+  sync_state: string;
+  last_sync_error: string | null;
+};
+
+type SyncStatus = {
+  state: string;
+  local_head: string | null;
+  remote_head: string | null;
+  ahead_count: number;
+  behind_count: number;
+  divergent_paths: string[];
+  backup_branch: string | null;
+  last_error: string | null;
 };
 
 type ChunkRecord = {
@@ -661,6 +683,20 @@ export default function App() {
     queryKey: ["raws", submittedToken],
     retry: false,
   });
+  const syncStatusQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<SyncStatus | null> => {
+      const payload = await fetchEnvelope<SyncStatus>(
+        "/api/v1/sync/status",
+        submittedToken,
+      );
+      return payload.data && typeof payload.data.state === "string"
+        ? payload.data
+        : null;
+    },
+    queryKey: ["sync-status", submittedToken],
+    retry: false,
+  });
   const tasksQuery = useQuery({
     enabled: submittedToken.length > 0,
     queryFn: async (): Promise<TaskRecord[]> => {
@@ -821,6 +857,27 @@ export default function App() {
     await queryClient.invalidateQueries({ queryKey: ["areas"] });
     await queryClient.invalidateQueries({ queryKey: ["disputes"] });
   };
+  const changeResidency = useMutation({
+    mutationFn: async (input: { rawId: string; action: string; targetStatus?: string }) => {
+      await fetchEnvelope(
+        `/api/v1/raws/${input.rawId}/lifecycle`,
+        submittedToken,
+        "POST",
+        {
+          action: input.action,
+          target_status: input.targetStatus,
+        },
+      );
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["raws"] }),
+  });
+  const runSync = useMutation({
+    mutationFn: async () => {
+      await fetchEnvelope("/api/v1/sync/run", submittedToken, "POST");
+    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["sync-status"] }),
+  });
   const queryMutation = useMutation({
     mutationFn: async (): Promise<QueryRun> => {
       const payload = await fetchEnvelope<QueryRun>(
@@ -1475,6 +1532,22 @@ export default function App() {
       </section>
       <section>
         <h2>Raw evidence</h2>
+        <div aria-label="Git synchronization">
+          <span>{`Git sync ${syncStatusQuery.data?.state ?? "unknown"}`}</span>
+          <span>{`Ahead ${syncStatusQuery.data?.ahead_count ?? 0}`}</span>
+          <span>{`Behind ${syncStatusQuery.data?.behind_count ?? 0}`}</span>
+          <span>{`Divergent paths ${(syncStatusQuery.data?.divergent_paths ?? []).length}`}</span>
+          {syncStatusQuery.data?.backup_branch ? (
+            <span>{`Backup ${syncStatusQuery.data.backup_branch}`}</span>
+          ) : null}
+          <button
+            disabled={runSync.isPending}
+            onClick={() => runSync.mutate()}
+            type="button"
+          >
+            Run Git sync
+          </button>
+        </div>
         {rawsQuery.data?.map((raw) => (
           <article key={raw.raw_id}>
             <span>{raw.raw_id}</span>
@@ -1483,6 +1556,33 @@ export default function App() {
             <span>{raw.lifecycle}</span>
             <span>{raw.deduplication_state}</span>
             <span>{raw.content_sha256}</span>
+            <span aria-label={`Residency ${raw.raw_id}`}>
+              {raw.residency?.sync_state ?? "unknown"}
+            </span>
+            <button
+              aria-label={`Pin ${raw.raw_id}`}
+              disabled={changeResidency.isPending}
+              onClick={() => changeResidency.mutate({ rawId: raw.raw_id, action: "set", targetStatus: "pinned" })}
+              type="button"
+            >
+              Pin
+            </button>
+            <button
+              aria-label={`Archive ${raw.raw_id}`}
+              disabled={changeResidency.isPending}
+              onClick={() => changeResidency.mutate({ rawId: raw.raw_id, action: "set", targetStatus: "archived" })}
+              type="button"
+            >
+              Archive
+            </button>
+            <button
+              aria-label={`Restore ${raw.raw_id}`}
+              disabled={changeResidency.isPending}
+              onClick={() => changeResidency.mutate({ rawId: raw.raw_id, action: "restore", targetStatus: "active" })}
+              type="button"
+            >
+              Restore
+            </button>
           </article>
         ))}
       </section>

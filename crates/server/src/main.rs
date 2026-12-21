@@ -244,11 +244,10 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                     .context("WebDAV username is unavailable")?;
                 let password = std::env::var(&config.webdav.password_env)
                     .context("WebDAV password is unavailable")?;
-                Arc::new(WebDavStorage::new(
-                    config.webdav.endpoint.clone(),
-                    username,
-                    password,
-                ))
+                Arc::new(
+                    WebDavStorage::new(config.webdav.endpoint.clone(), username, password)
+                        .with_max_download_bytes(config.webdav.max_download_bytes),
+                )
             } else {
                 Arc::new(DisabledStorage)
             };

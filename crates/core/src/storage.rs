@@ -1,18 +1,56 @@
-use std::{collections::HashMap, sync::Mutex};
+use std::{collections::HashMap, sync::Mutex, time::Duration};
 
 use sha2::{Digest, Sha256};
 
 #[derive(Debug)]
 pub enum StorageError {
+    ObjectNotFound,
+    HashMismatch {
+        expected: String,
+        found: String,
+    },
+    TooLarge {
+        limit_bytes: u64,
+        actual_bytes: Option<u64>,
+    },
     Unavailable(String),
+    Terminal(String),
 }
+
+impl std::error::Error for StorageError {}
 
 impl std::fmt::Display for StorageError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::ObjectNotFound => write!(formatter, "object not found"),
+            Self::HashMismatch { expected, found } => {
+                write!(
+                    formatter,
+                    "object hash mismatch: expected {expected}, found {found}"
+                )
+            }
+            Self::TooLarge {
+                limit_bytes,
+                actual_bytes,
+            } => match actual_bytes {
+                Some(actual_bytes) => write!(
+                    formatter,
+                    "object exceeds download limit: {actual_bytes} > {limit_bytes} bytes"
+                ),
+                None => write!(
+                    formatter,
+                    "object exceeds download limit: {limit_bytes} bytes"
+                ),
+            },
             Self::Unavailable(message) => write!(formatter, "WebDAV unavailable: {message}"),
+            Self::Terminal(message) => write!(formatter, "WebDAV failure is terminal: {message}"),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawObjectHead {
+    pub content_length: Option<u64>,
 }
 
 pub trait RawBlobStorage: Send + Sync {
@@ -22,6 +60,14 @@ pub trait RawBlobStorage: Send + Sync {
         content_sha256: &str,
         content: &[u8],
     ) -> Result<(), StorageError>;
+
+    fn head_original(&self, key: &str) -> Result<Option<RawObjectHead>, StorageError>;
+
+    fn get_original(
+        &self,
+        key: &str,
+        expected_content_sha256: &str,
+    ) -> Result<Vec<u8>, StorageError>;
 }
 
 fn computed_sha256(content: &[u8]) -> String {
@@ -47,6 +93,17 @@ impl MemoryStorage {
     }
 }
 
+impl MemoryStorage {
+    fn get_object(&self, key: &str) -> Result<Vec<u8>, StorageError> {
+        self.objects
+            .lock()
+            .unwrap()
+            .get(key)
+            .cloned()
+            .ok_or(StorageError::ObjectNotFound)
+    }
+}
+
 impl RawBlobStorage for MemoryStorage {
     fn put_original(
         &self,
@@ -58,15 +115,43 @@ impl RawBlobStorage for MemoryStorage {
         if let Some(existing) = objects.get(key) {
             let existing_hash = computed_sha256(existing);
             if existing_hash != content_sha256 {
-                return Err(StorageError::Unavailable(format!(
-                    "immutable object hash mismatch: expected {content_sha256}, found {existing_hash}"
-                )));
+                return Err(StorageError::HashMismatch {
+                    expected: content_sha256.to_string(),
+                    found: existing_hash,
+                });
             }
             return Ok(());
         }
         objects.insert(key.to_string(), content.to_vec());
         self.original_puts.lock().unwrap().push(content.to_vec());
         Ok(())
+    }
+
+    fn head_original(&self, key: &str) -> Result<Option<RawObjectHead>, StorageError> {
+        Ok(self
+            .objects
+            .lock()
+            .unwrap()
+            .get(key)
+            .map(|content| RawObjectHead {
+                content_length: Some(u64::try_from(content.len()).unwrap_or(u64::MAX)),
+            }))
+    }
+
+    fn get_original(
+        &self,
+        key: &str,
+        expected_content_sha256: &str,
+    ) -> Result<Vec<u8>, StorageError> {
+        let content = self.get_object(key)?;
+        let found = computed_sha256(&content);
+        if found != expected_content_sha256 {
+            return Err(StorageError::HashMismatch {
+                expected: expected_content_sha256.to_string(),
+                found,
+            });
+        }
+        Ok(content)
     }
 }
 
@@ -91,6 +176,18 @@ impl RawBlobStorage for FailingStorage {
     ) -> Result<(), StorageError> {
         Err(StorageError::Unavailable(self.message.clone()))
     }
+
+    fn head_original(&self, _key: &str) -> Result<Option<RawObjectHead>, StorageError> {
+        Err(StorageError::Unavailable(self.message.clone()))
+    }
+
+    fn get_original(
+        &self,
+        _key: &str,
+        _expected_content_sha256: &str,
+    ) -> Result<Vec<u8>, StorageError> {
+        Err(StorageError::Unavailable(self.message.clone()))
+    }
 }
 
 pub struct DisabledStorage;
@@ -104,12 +201,25 @@ impl RawBlobStorage for DisabledStorage {
     ) -> Result<(), StorageError> {
         Err(StorageError::Unavailable("storage is disabled".into()))
     }
+
+    fn head_original(&self, _key: &str) -> Result<Option<RawObjectHead>, StorageError> {
+        Err(StorageError::Unavailable("storage is disabled".into()))
+    }
+
+    fn get_original(
+        &self,
+        _key: &str,
+        _expected_content_sha256: &str,
+    ) -> Result<Vec<u8>, StorageError> {
+        Err(StorageError::Unavailable("storage is disabled".into()))
+    }
 }
 
 pub struct WebDavStorage {
     endpoint: String,
     username: String,
     password: String,
+    max_download_bytes: u64,
 }
 
 impl WebDavStorage {
@@ -122,7 +232,13 @@ impl WebDavStorage {
             endpoint: endpoint.into(),
             username: username.into(),
             password: password.into(),
+            max_download_bytes: 256 * 1024 * 1024,
         }
+    }
+
+    pub fn with_max_download_bytes(mut self, max_download_bytes: u64) -> Self {
+        self.max_download_bytes = max_download_bytes;
+        self
     }
 }
 
@@ -152,9 +268,10 @@ impl RawBlobStorage for WebDavStorage {
                 .map_err(|error| StorageError::Unavailable(error.to_string()))?;
             let existing_hash = computed_sha256(&bytes);
             if existing_hash != content_sha256 {
-                return Err(StorageError::Unavailable(format!(
-                    "immutable object hash mismatch: expected {content_sha256}, found {existing_hash}"
-                )));
+                return Err(StorageError::HashMismatch {
+                    expected: content_sha256.to_string(),
+                    found: existing_hash,
+                });
             }
             return Ok(());
         }
@@ -179,5 +296,100 @@ impl RawBlobStorage for WebDavStorage {
                 response.status()
             )))
         }
+    }
+
+    fn head_original(&self, key: &str) -> Result<Option<RawObjectHead>, StorageError> {
+        let url = self.object_url(key)?;
+        let response = Self::blocking_client()?
+            .head(url)
+            .basic_auth(&self.username, Some(&self.password))
+            .send()
+            .map_err(|error| StorageError::Unavailable(error.to_string()))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(StorageError::Unavailable(format!(
+                "HTTP {}",
+                response.status()
+            )));
+        }
+        Ok(Some(RawObjectHead {
+            content_length: response.content_length(),
+        }))
+    }
+
+    fn get_original(
+        &self,
+        key: &str,
+        expected_content_sha256: &str,
+    ) -> Result<Vec<u8>, StorageError> {
+        let url = self.object_url(key)?;
+        let response = Self::blocking_client()?
+            .get(url)
+            .basic_auth(&self.username, Some(&self.password))
+            .send()
+            .map_err(|error| StorageError::Unavailable(error.to_string()))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(StorageError::ObjectNotFound);
+        }
+        if !response.status().is_success() {
+            if response.status().is_server_error() {
+                return Err(StorageError::Unavailable(format!(
+                    "HTTP {}",
+                    response.status()
+                )));
+            }
+            return Err(StorageError::Terminal(format!(
+                "HTTP {}",
+                response.status()
+            )));
+        }
+        if let Some(actual_bytes) = response.content_length()
+            && actual_bytes > self.max_download_bytes
+        {
+            return Err(StorageError::TooLarge {
+                limit_bytes: self.max_download_bytes,
+                actual_bytes: Some(actual_bytes),
+            });
+        }
+        let bytes = response
+            .bytes()
+            .map_err(|error| StorageError::Unavailable(error.to_string()))?;
+        if u64::try_from(bytes.len()).map_err(|_| StorageError::TooLarge {
+            limit_bytes: self.max_download_bytes,
+            actual_bytes: None,
+        })? > self.max_download_bytes
+        {
+            return Err(StorageError::TooLarge {
+                limit_bytes: self.max_download_bytes,
+                actual_bytes: Some(u64::try_from(bytes.len()).unwrap_or(self.max_download_bytes)),
+            });
+        }
+        let found = computed_sha256(&bytes);
+        if found != expected_content_sha256 {
+            return Err(StorageError::HashMismatch {
+                expected: expected_content_sha256.to_string(),
+                found,
+            });
+        }
+        Ok(bytes.to_vec())
+    }
+}
+
+impl WebDavStorage {
+    fn object_url(&self, key: &str) -> Result<url::Url, StorageError> {
+        let mut url = url::Url::parse(&self.endpoint)
+            .map_err(|error| StorageError::Unavailable(error.to_string()))?;
+        let key = key.trim_start_matches('/');
+        url.set_path(&format!("{}/{}", url.path().trim_end_matches('/'), key));
+        Ok(url)
+    }
+
+    fn blocking_client() -> Result<reqwest::blocking::Client, StorageError> {
+        reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .build()
+            .map_err(|error| StorageError::Unavailable(error.to_string()))
     }
 }

@@ -131,6 +131,8 @@ pub struct SyncConfig {
     pub author_email: String,
     pub committer_name: String,
     pub committer_email: String,
+    #[serde(default = "default_sync_branch")]
+    pub branch: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -141,6 +143,18 @@ pub struct WebDavConfig {
     pub username_env: String,
     pub password_env: String,
     pub sync_original_raw: bool,
+    #[serde(default = "default_max_download_bytes")]
+    pub max_download_bytes: u64,
+}
+
+fn default_sync_branch() -> String {
+    "main".to_string()
+}
+
+const DEFAULT_MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
+
+fn default_max_download_bytes() -> u64 {
+    DEFAULT_MAX_DOWNLOAD_BYTES
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -350,6 +364,11 @@ impl Config {
                 "git_sync daemon author identity is invalid".into(),
             ));
         }
+        if self.git_sync.branch.trim().is_empty() {
+            return Err(ConfigError::Invalid(
+                "git_sync.branch must not be empty".into(),
+            ));
+        }
 
         if self.webdav.enabled {
             let endpoint = Url::parse(&self.webdav.endpoint)
@@ -364,6 +383,11 @@ impl Config {
             {
                 return Err(ConfigError::Invalid(
                     "webdav credential names are invalid".into(),
+                ));
+            }
+            if self.webdav.max_download_bytes == 0 {
+                return Err(ConfigError::Invalid(
+                    "webdav.max_download_bytes must be positive".into(),
                 ));
             }
         }
@@ -441,6 +465,7 @@ author_name = "LLMCorpus Daemon"
 author_email = "daemon@local"
 committer_name = "LLMCorpus Daemon"
 committer_email = "daemon@local"
+branch = "main"
 
 [webdav]
 enabled = false
@@ -448,6 +473,7 @@ endpoint = "https://webdav.example/llmcorpus"
 username_env = "LLMCORPUS_WEBDAV_USER"
 password_env = "LLMCORPUS_WEBDAV_PASSWORD"
 sync_original_raw = true
+max_download_bytes = 268435456
 
 [query_agent]
 framework = "graph-flow"

@@ -216,12 +216,32 @@ The governed reduction of confidence, priority, or active status for low-value d
 _Avoid_: forgetting, cleanup
 
 **Pinned Raw**:
-A **Raw** whose original artifact remains resident on the working device regardless of activity.
+A **Raw** whose user explicitly intends its original artifact to remain resident; in the MVP it uses the same default residency policy as an **Active Raw**.
 _Avoid_: favorite, bookmark
 
 **Archived Raw**:
-A **Raw** whose original artifact is retained in the archive but not resident on a working device by default; its **Source** remains fully available.
+An **Archived Raw** is a **Raw** whose original artifact is retained in the archive but omitted from the working device by default; its **Source** remains fully available.
 _Avoid_: deleted source, cold file
+
+**Raw Residency Lifecycle**:
+The controlled placement states of a **Raw** original artifact: **Active Raw**, **Pinned Raw**, or **Archived Raw**; it governs artifact placement and does not change knowledge **Lifecycle Status**.
+_Avoid_: deletion, knowledge lifecycle
+
+**Active Raw**:
+A **Raw** whose original artifact is eligible for default residency on a working device.
+_Avoid_: open file, current file
+
+**Device Residency**:
+The per-working-device presence of a **Raw** original artifact, independent of the portable **Raw Manifest**.
+_Avoid_: global status, ownership
+
+**Device Identity**:
+The stable, non-synchronized `device_<ULID>` identity of a working copy's runtime home; it scopes automatic **Restore Intent** execution.
+_Avoid_: daemon identity, machine owner
+
+**Restore Intent**:
+A portable request in a **Raw Manifest** for the requesting **Device Identity** to return an **Archived Raw** to `active` or `pinned`.
+_Avoid_: download command, adoption
 
 ## Access
 

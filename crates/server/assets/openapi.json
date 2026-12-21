@@ -83,6 +83,37 @@
         }
       }
     },
+    "/api/v1/raws/{raw_id}/lifecycle": {
+      "post": {
+        "operationId": "changeRawLifecycle",
+        "summary": "Change Raw residency or request/cancel a restore",
+        "security": [{"bearerAuth": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["action"],
+                "properties": {
+                  "action": {"type": "string", "enum": ["set", "restore", "cancel_restore"]},
+                  "target_status": {"type": "string", "enum": ["active", "pinned", "archived"]},
+                  "device_id": {"type": "string"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "Lifecycle transition or restore cancellation completed"},
+          "202": {"description": "Restore request accepted"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"description": "No-op transition or another lifecycle operation is running"},
+          "422": {"description": "Invalid transition or storage failure"}
+        }
+      }
+    },
     "/api/v1/tasks": {
       "get": {
         "operationId": "listTasks",
@@ -507,6 +538,31 @@
           "200": {"description": "The rebuild report"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/sync/status": {
+      "get": {
+        "operationId": "getSyncStatus",
+        "summary": "Read the cached Git synchronization projection",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "Git synchronization status"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/sync/run": {
+      "post": {
+        "operationId": "runSync",
+        "summary": "Run one fast-forward-only Git synchronization attempt",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {"description": "Git synchronization result"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "409": {"description": "Another synchronization operation is running"},
+          "422": {"description": "Synchronization attempt failed"}
         }
       }
     },

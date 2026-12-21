@@ -1,12 +1,14 @@
 pub mod areas;
 pub mod chunks;
 pub mod config;
+pub mod device;
 pub mod dispute_index;
 pub mod disputes;
 pub mod edits;
 pub mod extraction;
 pub mod feedback;
 pub mod git;
+pub mod git_sync;
 pub mod ids;
 pub mod ingestion;
 pub mod knowledge_index;
@@ -14,6 +16,7 @@ pub mod markdown;
 pub mod proposal_index;
 pub mod proposals;
 pub mod query;
+pub mod raw_residency;
 pub mod reading;
 pub mod relationship_index;
 pub mod relationships;
@@ -36,6 +39,7 @@ pub use config::{
     QueryAgentFramework, RuntimeConfig, Sensitivity, SensitivityConfig, SyncConfig, TasksConfig,
     ToolConfig, ToolsConfig, WebDavConfig,
 };
+pub use device::{DEVICE_ID_PREFIX, ensure_device_identity, validate_device_identity};
 pub use disputes::{
     DISPUTE_ID_PREFIX, DISPUTE_OUTCOMES, DISPUTE_STATUSES, DisputePageDocument,
     DisputePageFrontmatter, dispute_page_path, list_dispute_documents, parse_dispute_page,
@@ -57,8 +61,13 @@ pub use feedback::{
     ConfirmFeedbackRequest, FEEDBACK_PROMPT_SCHEMA_VERSION, FEEDBACK_PROMPT_TEMPLATE,
     FEEDBACK_PROMPT_TEMPLATE_ID, FeedbackAction, FeedbackConfirmation, FeedbackService,
 };
+pub use git_sync::{GitSyncService, SyncError};
 pub use ids::StableId;
-pub use ingestion::{RawIngestionReport, RawIngestionService};
+pub use ingestion::{
+    RAW_LIFECYCLE_STATUSES, RAW_RESTORE_TARGETS, RawIngestionReport, RawIngestionService,
+    RawManifest, RawManifestDeduplication, RawManifestLifecycle, RawManifestStorage,
+    RawRestoreRequest, parse_raw_manifest, render_raw_manifest,
+};
 pub use knowledge_index::{KnowledgeIndex, RebuildReport};
 pub use proposals::{
     ApplicationResult, ApplyFault, AreaAssignmentRequest, AssertionRecord,
@@ -73,6 +82,7 @@ pub use query::{
     OpenAiCompatibleQueryModelClient, QueryModelClient, QueryModelResponse, QueryRequest,
     QueryService, QueryTool, ToolExecution,
 };
+pub use raw_residency::{RawResidencyService, RawTargetStatus, ResidencyError};
 pub use reading::{
     AssertionView, CandidateRelationshipSummary, ChunkLineage, ChunkView, CitationAnchor,
     DisputeAssertionView, DisputeView, ObjectView, PageView, RawManifestSummary, ReadingService,
@@ -87,13 +97,16 @@ pub use relationships::{
 };
 pub use repo::{ConfigError, api_token_path, generate_api_token, initialize_repository};
 pub use runtime::{
-    DaemonLock, FeedbackExtraction, InteractionRaw, QueryTokenUsage, RawOrigin, RawRecord,
-    RuntimeStatus, RuntimeStore,
+    DaemonLock, FeedbackExtraction, GitSyncStatus, InteractionRaw, QueryTokenUsage, RawOrigin,
+    RawRecord, RawResidencyRecord, RuntimeStatus, RuntimeStore,
 };
 pub use search::{
     DEFAULT_SEARCH_STATUSES, SearchDocument, SearchGroup, SearchHit, SearchQuery, SearchResults,
 };
-pub use storage::{DisabledStorage, FailingStorage, MemoryStorage, RawBlobStorage, WebDavStorage};
+pub use storage::{
+    DisabledStorage, FailingStorage, MemoryStorage, RawBlobStorage, RawObjectHead, StorageError,
+    WebDavStorage,
+};
 pub use wiki::{
     AssertionBlock, WikiPageDocument, WikiPageFrontmatter, WikiPageSource, parse_wiki_page,
     render_assertion, render_wiki_page, wiki_page_path,
