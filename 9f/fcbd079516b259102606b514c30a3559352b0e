@@ -1,0 +1,48 @@
+crates/core/src/git_sync.rs
+  s_00dfe67c56b6f7::t_2543d76301138f 4,34-38,73-76,199-202,205-206,213-218,222-237,240-250
+  s_00dfe67c56b6f7::t_fc6508d27167c0 33,204,207-212,219-221
+  s_00dfe67c56b6f7::t_d2aeac1e199c66 203
+crates/core/src/lib.rs
+  s_00dfe67c56b6f7::t_a1d17cea03491c 64
+crates/server/src/main.rs
+  s_00dfe67c56b6f7::t_fc6508d27167c0 11-13
+  s_00dfe67c56b6f7::t_e3ae60b832c68d 318-341
+  s_00dfe67c56b6f7::t_77cf5dc4833a63 342-343
+crates/core/tests/git_sync.rs
+  s_00dfe67c56b6f7::t_38530d82ca8b75 1
+  s_00dfe67c56b6f7::t_4ba74fb89e7bdd 95,97,250-275,277-278
+  s_00dfe67c56b6f7::t_fc6508d27167c0 96,276
+  s_00dfe67c56b6f7::t_5eee3f8a3e22d8 279
+crates/server/src/lib.rs
+  s_00dfe67c56b6f7::t_eb577513157e1a 305,311,317
+  s_00dfe67c56b6f7::t_fc6508d27167c0 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "9ffcbd079516b259102606b514c30a3559352b0e",
+  "prompts": {},
+  "sessions": {
+    "s_00dfe67c56b6f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27900-d9a1-7f70-ab60-282e5dee2d2c",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2543d76301138f": 29,
+    "t_35f5d42b5e46c9": 29,
+    "t_38530d82ca8b75": 29,
+    "t_4ba74fb89e7bdd": 29,
+    "t_6282412b04265b": 29,
+    "t_a1d17cea03491c": 29,
+    "t_d2aeac1e199c66": 29,
+    "t_e3ae60b832c68d": 29,
+    "t_ea363d072680c0": 29,
+    "t_eb577513157e1a": 29,
+    "t_fc6508d27167c0": 29
+  }
+}
