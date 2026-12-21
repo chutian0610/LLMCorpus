@@ -1,0 +1,115 @@
+crates/core/tests/promotion.rs
+  s_00dfe67c56b6f7::t_edf1fe68aea73e 664,667-668,670,677-686
+  s_00dfe67c56b6f7::t_cb0f0f03442564 665
+  s_00dfe67c56b6f7::t_d66c4d64147989 671-672,687
+  s_00dfe67c56b6f7::t_a0626be55b2051 666,669,688
+crates/core/tests/sensitivity_leak.rs
+  s_00dfe67c56b6f7::t_d8fbe38b68894d 147-150
+  s_00dfe67c56b6f7::t_742d49a4c8c791 151,153-154
+  s_00dfe67c56b6f7::t_f485d60af4fda9 1-7,10-14,29-119,121-136,138-142,146,152,155-163,165
+  s_00dfe67c56b6f7::t_549b5b28fb1662 8-9,120
+  s_00dfe67c56b6f7::t_bf2a0fdf72ddce 15-28,137,164
+  s_00dfe67c56b6f7::t_4a6155c7151e03 143-145
+crates/core/src/knowledge_index.rs
+  s_00dfe67c56b6f7::t_4e2254a6a653ea 107,109-114
+crates/core/src/wiki.rs
+  s_00dfe67c56b6f7::t_9f070ce4882cfc 156-164
+crates/core/src/search.rs
+  s_00dfe67c56b6f7::t_29f7c65b9aa3b2 167-170
+crates/core/Cargo.toml
+  s_00dfe67c56b6f7::t_c6592725d2edbe 26
+  s_00dfe67c56b6f7::t_089a302c8b16ab 27
+  s_00dfe67c56b6f7::t_f485d60af4fda9 28
+crates/core/tests/edits.rs
+  s_00dfe67c56b6f7::t_a0626be55b2051 675,678,685
+  s_00dfe67c56b6f7::t_1be055484f20a6 673,676-677,679-680
+  s_00dfe67c56b6f7::t_995e5f8b887900 681
+  s_00dfe67c56b6f7::t_d66c4d64147989 682
+  s_00dfe67c56b6f7::t_cb0f0f03442564 674
+crates/core/tests/extraction.rs
+  s_00dfe67c56b6f7::t_93dee48c490b27 382-388,393-421,426-440,445-448,450-451
+  s_00dfe67c56b6f7::t_d66c4d64147989 389-392,441-444,452-455
+Cargo.toml
+  s_00dfe67c56b6f7::t_f485d60af4fda9 8
+  s_00dfe67c56b6f7::t_089a302c8b16ab 7
+  s_00dfe67c56b6f7::t_c6592725d2edbe 4-6
+crates/core/tests/hardening_fuzz.rs
+  s_00dfe67c56b6f7::t_d66c4d64147989 182-187,363-366,419-420,462
+  s_00dfe67c56b6f7::t_9302f65600823a 11,89,91
+  s_00dfe67c56b6f7::t_bd6e4282afc64a 252
+  s_00dfe67c56b6f7::t_ac026378f7c4d5 378
+  s_00dfe67c56b6f7::t_bf1774a64d5834 291-299
+  s_00dfe67c56b6f7::t_b0b34b57d2af54 1-10,14-88,90,92-98,100-108,110-181,188-245,247-251,253-262,284-290,300-362,367-377,379-418,421-461,463-502,505-506
+  s_00dfe67c56b6f7::t_9f070ce4882cfc 99,246,263-278,503-504
+  s_00dfe67c56b6f7::t_79b47a84e15ca2 12-13
+  s_00dfe67c56b6f7::t_549b5b28fb1662 109,279-283
+crates/core/tests/raw_ingestion.rs
+  s_00dfe67c56b6f7::t_6c3f8c8efc6a4a 178,197-198
+  s_00dfe67c56b6f7::t_c6592725d2edbe 199-200,202,205
+  s_00dfe67c56b6f7::t_d66c4d64147989 203-204
+  s_00dfe67c56b6f7::t_be1c5f4138c5a8 209
+  s_00dfe67c56b6f7::t_2c699b8590654b 306
+  s_00dfe67c56b6f7::t_107cef8a09d044 148,196,201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "cfdf31202a30d3168fec55370c4c330eb3348f9e",
+  "prompts": {},
+  "sessions": {
+    "s_00dfe67c56b6f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27900-d9a1-7f70-ab60-282e5dee2d2c",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_002b3cfd6542cc": 38,
+    "t_089a302c8b16ab": 38,
+    "t_107cef8a09d044": 38,
+    "t_1497868ad21f8d": 38,
+    "t_1be055484f20a6": 38,
+    "t_231a7d6877f682": 38,
+    "t_29f7c65b9aa3b2": 38,
+    "t_2c699b8590654b": 38,
+    "t_3967ef8c82355f": 38,
+    "t_4362b69a805d32": 35,
+    "t_4a6155c7151e03": 38,
+    "t_4e2254a6a653ea": 38,
+    "t_549b5b28fb1662": 38,
+    "t_58a361c4d64d4e": 36,
+    "t_6c3f8c8efc6a4a": 38,
+    "t_6ea93c2ea08f64": 38,
+    "t_742d49a4c8c791": 38,
+    "t_79b47a84e15ca2": 38,
+    "t_9302f65600823a": 38,
+    "t_93dee48c490b27": 38,
+    "t_9608643640f1b0": 38,
+    "t_995e5f8b887900": 38,
+    "t_9f070ce4882cfc": 38,
+    "t_a0626be55b2051": 38,
+    "t_ac026378f7c4d5": 38,
+    "t_b0b34b57d2af54": 38,
+    "t_b44af560ef12b3": 35,
+    "t_bd3bedcc1fff48": 34,
+    "t_bd6e4282afc64a": 38,
+    "t_be1c5f4138c5a8": 38,
+    "t_bf1774a64d5834": 38,
+    "t_bf2a0fdf72ddce": 38,
+    "t_c6592725d2edbe": 38,
+    "t_cb0f0f03442564": 38,
+    "t_cfa1023b65d002": 36,
+    "t_d64750d60baf4f": 36,
+    "t_d66c4d64147989": 38,
+    "t_d79b7e3a28ac50": 38,
+    "t_d8fbe38b68894d": 38,
+    "t_e309f8ddf63d98": 38,
+    "t_e7fb14ca37fa99": 34,
+    "t_e8cfdcb25ee0b8": 38,
+    "t_edf1fe68aea73e": 38,
+    "t_f485d60af4fda9": 38
+  }
+}
