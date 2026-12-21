@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::{
+    areas::{area_view, list_area_documents},
     chunks::ChunkRecord,
     config::Sensitivity,
     extraction::{SourceManifest, parse_source_manifest},
@@ -99,9 +100,48 @@ pub struct SourceView {
     pub markdown: String,
     pub candidate_assertions: Vec<CandidateAssertionView>,
     pub candidate_relationships: Vec<CandidateRelationshipView>,
+    pub candidate_area_hints: Vec<CandidateAreaSummary>,
+    pub candidate_topic_hints: Vec<CandidateTopicSummary>,
+    pub primary_area_id: Option<String>,
+    pub topics: Vec<String>,
     pub related_pages: Vec<SourceLink>,
     pub chunks: Vec<ChunkSummary>,
     pub updated_at: String,
+}
+
+/// One model-proposed Area hint with its Source lineage.
+#[derive(Debug, Clone, Serialize)]
+pub struct CandidateAreaSummary {
+    pub candidate_area_id: String,
+    pub title: String,
+    pub aliases: Vec<String>,
+    pub confidence: f64,
+    pub inclusion_criteria: String,
+    pub lifecycle_status: String,
+    pub promoted_area_id: Option<String>,
+    pub citations: Vec<CitationAnchor>,
+    pub source_id: String,
+    pub extraction_record_id: String,
+}
+
+/// One model-proposed Topic hint with its Source lineage.
+#[derive(Debug, Clone, Serialize)]
+pub struct CandidateTopicSummary {
+    pub candidate_topic_id: String,
+    pub title: String,
+    pub confidence: f64,
+    pub lifecycle_status: String,
+    pub citations: Vec<CitationAnchor>,
+    pub source_id: String,
+    pub extraction_record_id: String,
+}
+
+/// The strict separation used by Area browsing: confirmed records and model hints.
+#[derive(Debug, Clone, Serialize)]
+pub struct AreaCatalog {
+    pub areas: Vec<crate::areas::AreaView>,
+    pub candidate_areas: Vec<CandidateAreaSummary>,
+    pub candidate_topics: Vec<CandidateTopicSummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -264,6 +304,83 @@ impl ReadingService {
         }))
     }
 
+    /// Reads confirmed Areas and Candidate Area/Topic hints in separate collections.
+    pub fn areas(&self) -> Result<AreaCatalog, ConfigError> {
+        let mut areas = Vec::new();
+        for document in list_area_documents(&self.repository)? {
+            areas.push(area_view(&document, &self.repository)?);
+        }
+        let mut candidate_areas = Vec::new();
+        let mut candidate_topics = Vec::new();
+        for manifest in source_documents(&self.repository)? {
+            for hint in &manifest.source.candidate_area_hints {
+                candidate_areas.push(self.candidate_area_summary(hint, &manifest.source.source_id));
+            }
+            for hint in &manifest.source.candidate_topic_hints {
+                candidate_topics
+                    .push(self.candidate_topic_summary(hint, &manifest.source.source_id));
+            }
+        }
+        Ok(AreaCatalog {
+            areas,
+            candidate_areas,
+            candidate_topics,
+        })
+    }
+
+    /// Reads one human-confirmed Area Page.
+    pub fn area(&self, area_id: &str) -> Result<Option<crate::areas::AreaView>, ConfigError> {
+        for document in list_area_documents(&self.repository)? {
+            if document.frontmatter.area_id == area_id {
+                return Ok(Some(area_view(&document, &self.repository)?));
+            }
+        }
+        Ok(None)
+    }
+
+    fn candidate_area_summary(
+        &self,
+        hint: &crate::extraction::CandidateAreaHint,
+        source_id: &str,
+    ) -> CandidateAreaSummary {
+        CandidateAreaSummary {
+            candidate_area_id: hint.candidate_area_id.clone(),
+            title: hint.title.clone(),
+            aliases: hint.aliases.clone(),
+            confidence: hint.confidence,
+            inclusion_criteria: hint.inclusion_criteria.clone(),
+            lifecycle_status: hint.lifecycle_status.clone(),
+            promoted_area_id: hint.promoted_area_id.clone(),
+            citations: hint
+                .citations
+                .iter()
+                .map(|citation| self.citation_anchor(&citation.chunk_id))
+                .collect(),
+            source_id: source_id.to_string(),
+            extraction_record_id: hint.extraction_record_id.clone(),
+        }
+    }
+
+    fn candidate_topic_summary(
+        &self,
+        hint: &crate::extraction::CandidateTopicHint,
+        source_id: &str,
+    ) -> CandidateTopicSummary {
+        CandidateTopicSummary {
+            candidate_topic_id: hint.candidate_topic_id.clone(),
+            title: hint.title.clone(),
+            confidence: hint.confidence,
+            lifecycle_status: hint.lifecycle_status.clone(),
+            citations: hint
+                .citations
+                .iter()
+                .map(|citation| self.citation_anchor(&citation.chunk_id))
+                .collect(),
+            source_id: source_id.to_string(),
+            extraction_record_id: hint.extraction_record_id.clone(),
+        }
+    }
+
     /// Reads one Source Page with its candidates and chunks.
     pub fn source(&self, source_id: &str) -> Result<Option<SourceView>, ConfigError> {
         let path = self
@@ -342,6 +459,18 @@ impl ReadingService {
             markdown,
             candidate_assertions,
             candidate_relationships,
+            candidate_area_hints: source
+                .candidate_area_hints
+                .iter()
+                .map(|hint| self.candidate_area_summary(hint, &source.source_id))
+                .collect(),
+            candidate_topic_hints: source
+                .candidate_topic_hints
+                .iter()
+                .map(|hint| self.candidate_topic_summary(hint, &source.source_id))
+                .collect(),
+            primary_area_id: source.primary_area_id.clone(),
+            topics: source.topics.clone(),
             related_pages: Vec::new(),
             chunks,
             updated_at: source.updated_at.clone(),

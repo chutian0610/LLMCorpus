@@ -217,7 +217,7 @@ async fn source_and_extraction_records_are_inspectable() {
     assert_eq!(detail["data"]["source"]["summary"], "Governed summary.");
     assert_eq!(
         detail["data"]["extraction_record"]["prompt_template_id"],
-        "source-extraction-v2"
+        "source-extraction-v3"
     );
     assert_eq!(
         detail["data"]["extraction_record"]["input_chunks"][0]["chunk_id"],

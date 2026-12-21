@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use crate::{
+    areas::list_area_documents,
     chunks::content_hash,
     config::Sensitivity,
     extraction::SourceManifest,
@@ -40,8 +41,8 @@ pub fn source_search_document(manifest: &SourceManifest) -> SearchDocument {
         lifecycle_status: manifest.source.lifecycle_status.clone(),
         page_id: None,
         source_id: Some(manifest.source.source_id.clone()),
-        area_id: None,
-        topics: Vec::new(),
+        area_id: manifest.source.primary_area_id.clone(),
+        topics: manifest.source.topics.clone(),
         evidence_chunk_ids: Vec::new(),
         updated_at: manifest.source.updated_at.clone(),
     }
@@ -197,6 +198,28 @@ impl KnowledgeIndex {
                 confidence: candidate.confidence,
             })?;
         }
+        for hint in &manifest.source.candidate_area_hints {
+            self.store.save_candidate(&CandidateRecord {
+                candidate_id: hint.candidate_area_id.clone(),
+                kind: "area".to_string(),
+                source_id: manifest.source.source_id.clone(),
+                extraction_id: hint.extraction_record_id.clone(),
+                status: hint.lifecycle_status.clone(),
+                proposal_id: None,
+                confidence: hint.confidence,
+            })?;
+        }
+        for hint in &manifest.source.candidate_topic_hints {
+            self.store.save_candidate(&CandidateRecord {
+                candidate_id: hint.candidate_topic_id.clone(),
+                kind: "topic".to_string(),
+                source_id: manifest.source.source_id.clone(),
+                extraction_id: hint.extraction_record_id.clone(),
+                status: hint.lifecycle_status.clone(),
+                proposal_id: None,
+                confidence: hint.confidence,
+            })?;
+        }
         self.store
             .upsert_search_document(&source_search_document(manifest))?;
         Ok(())
@@ -247,7 +270,7 @@ impl KnowledgeIndex {
     }
 
     fn index_area_and_dispute_pages(&self) -> Result<(), ConfigError> {
-        for (directory, object_type) in [("areas", "area_page"), ("disputes", "dispute_page")] {
+        for (directory, object_type) in [("disputes", "dispute_page")] {
             let path = self.repository.join(directory);
             if !path.exists() {
                 continue;
@@ -320,6 +343,35 @@ impl KnowledgeIndex {
                     updated_at,
                 })?;
             }
+        }
+        for area in list_area_documents(&self.repository)? {
+            let area_path =
+                crate::areas::area_page_path(&self.repository, &area.frontmatter.area_id);
+            let markdown = std::fs::read_to_string(&area_path).map_err(other_error)?;
+            self.store.save_object(&ObjectRecord {
+                object_id: area.frontmatter.area_id.clone(),
+                object_type: "area_page".to_string(),
+                file_path: relative_path(&self.repository, &area_path),
+                title: area.frontmatter.title.clone(),
+                status: area.frontmatter.status.clone(),
+                sensitivity: Some(area.frontmatter.sensitivity),
+                updated_at: area.frontmatter.updated_at.clone(),
+                content_hash: content_hash(markdown.as_bytes()),
+            })?;
+            self.store.upsert_search_document(&SearchDocument {
+                object_id: area.frontmatter.area_id.clone(),
+                object_type: "area_page".to_string(),
+                title: area.frontmatter.title.clone(),
+                body: format!("{}\n{}", area.purpose, area.inclusion_criteria),
+                sensitivity: area.frontmatter.sensitivity,
+                lifecycle_status: area.frontmatter.status.clone(),
+                page_id: None,
+                source_id: None,
+                area_id: Some(area.frontmatter.area_id.clone()),
+                topics: Vec::new(),
+                evidence_chunk_ids: Vec::new(),
+                updated_at: area.frontmatter.updated_at.clone(),
+            })?;
         }
         Ok(())
     }

@@ -4,10 +4,11 @@ use std::{
 };
 
 use llmcorpus_core::{
-    ApplicationResult, ApplyFault, CandidatePromotionRequest, Config, ExtractionService,
-    IngestionModelClient, MemoryStorage, ModelCompletionRequest, ModelCompletionResponse,
-    ModelUsage, ProposalError, ProposalService, ProposalStatus, RawBlobStorage,
-    RawIngestionService, RuntimeStore, initialize_repository,
+    ApplicationResult, ApplyFault, CandidateAreaHint, CandidateAreaPromotionRequest,
+    CandidatePromotionRequest, CitationReference, Config, ExtractionService, IngestionModelClient,
+    MemoryStorage, ModelCompletionRequest, ModelCompletionResponse, ModelUsage, ProposalError,
+    ProposalService, ProposalStatus, RawBlobStorage, RawIngestionService, RuntimeStore,
+    initialize_repository, parse_area_page, render_source_page,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -211,6 +212,293 @@ fn promotion_request(candidate_id: &str) -> CandidatePromotionRequest {
         reason: Some("Promote the first evidence claim.".to_string()),
         actor: "local-user".to_string(),
     }
+}
+
+fn add_candidate_area_hint(system: &TestSystem, source_id: &str, title: &str) -> String {
+    let mut source = system.store.get_source(source_id).unwrap().unwrap();
+    let chunk = system
+        .store
+        .chunks_for_set(&source.chunk_set_id)
+        .unwrap()
+        .remove(0);
+    let candidate_area_id = llmcorpus_core::StableId::generate("carea_")
+        .unwrap()
+        .as_str()
+        .to_string();
+    source.candidate_area_hints.push(CandidateAreaHint {
+        candidate_area_id: candidate_area_id.clone(),
+        title: title.to_string(),
+        aliases: vec!["Distribution".to_string()],
+        confidence: 0.8,
+        inclusion_criteria: "Evidence about consensus or replication.".to_string(),
+        citations: vec![CitationReference {
+            chunk_set_id: chunk.chunk_set_id,
+            chunk_id: chunk.chunk_id,
+            content_sha256: chunk.content_sha256,
+        }],
+        extraction_record_id: source.extraction_record_id.clone(),
+        lifecycle_status: "new".to_string(),
+        promoted_area_id: None,
+    });
+    std::fs::write(
+        system
+            .repository
+            .join("sources")
+            .join(format!("{source_id}.md")),
+        render_source_page(&source),
+    )
+    .unwrap();
+    let committed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&system.repository)
+        .args(["add", &format!("sources/{source_id}.md")])
+        .output()
+        .unwrap();
+    assert!(committed.status.success());
+    let committed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&system.repository)
+        .args([
+            "-c",
+            "user.name=LLMCorpus Tests",
+            "-c",
+            "user.email=tests@local",
+            "commit",
+            "-m",
+            "test(areas): add candidate hint",
+        ])
+        .output()
+        .unwrap();
+    assert!(committed.status.success());
+    system.store.save_source(&source).unwrap();
+    candidate_area_id
+}
+
+fn area_promotion_request(candidate_area_id: &str) -> CandidateAreaPromotionRequest {
+    CandidateAreaPromotionRequest {
+        candidate_area_id: candidate_area_id.to_string(),
+        target_area_id: None,
+        reason: Some("Confirm the extracted area.".to_string()),
+        actor: "local-user".to_string(),
+    }
+}
+
+fn assignment_request(object_id: &str) -> llmcorpus_core::AreaAssignmentRequest {
+    llmcorpus_core::AreaAssignmentRequest {
+        object_id: object_id.to_string(),
+        primary_area_id: None,
+        topics: vec!["consensus".to_string()],
+        reason: Some("Review this classification.".to_string()),
+        actor: "local-user".to_string(),
+    }
+}
+
+#[test]
+fn promoting_a_candidate_area_creates_an_atomic_area_page() {
+    let system = test_system();
+    let (source_id, _) = ingest_and_extract(&system);
+    let candidate_area_id = add_candidate_area_hint(&system, &source_id, "Distributed Systems");
+    let service = proposal_service(&system);
+    let proposal = service
+        .create_candidate_area_promotion(area_promotion_request(&candidate_area_id))
+        .unwrap();
+    assert_eq!(proposal.target.object_type, "area_page");
+    assert!(proposal.target.new_object);
+    assert_eq!(
+        proposal.target.candidate_status_before.as_deref(),
+        Some("new")
+    );
+
+    let before = commit_count(&system);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let outcome = runtime
+        .block_on(service.approve(&proposal.proposal_id, "local-user"))
+        .unwrap();
+    assert_eq!(outcome.result, ApplicationResult::Applied);
+    assert_eq!(commit_count(&system), before + 1);
+    let area_path = system
+        .repository
+        .join("areas")
+        .join(format!("{}.md", outcome.object_id.clone().unwrap()));
+    let area = parse_area_page(&std::fs::read_to_string(area_path).unwrap()).unwrap();
+    assert_eq!(area.frontmatter.title, "Distributed Systems");
+    assert_eq!(area.frontmatter.aliases, vec!["Distribution"]);
+    assert_eq!(area.frontmatter.status, "active");
+    assert_eq!(area.candidate_lineage.len(), 1);
+    assert_eq!(area.candidate_lineage[0].source_id, source_id);
+    let source = system.store.get_source(&source_id).unwrap().unwrap();
+    assert_eq!(source.candidate_area_hints[0].lifecycle_status, "accepted");
+    assert_eq!(
+        source.candidate_area_hints[0].promoted_area_id,
+        outcome.object_id
+    );
+
+    let replay = runtime
+        .block_on(service.approve(&proposal.proposal_id, "local-user"))
+        .unwrap();
+    assert_eq!(replay.result, ApplicationResult::Applied);
+    assert_eq!(replay.commit, outcome.commit);
+}
+
+#[test]
+fn duplicate_area_names_require_explicit_existing_confirmation() {
+    let system = test_system();
+    let (source_id, _) = ingest_and_extract(&system);
+    let first_hint = add_candidate_area_hint(&system, &source_id, "Distributed Systems");
+    let service = proposal_service(&system);
+    let first = service
+        .create_candidate_area_promotion(area_promotion_request(&first_hint))
+        .unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime
+        .block_on(service.approve(&first.proposal_id, "local-user"))
+        .unwrap();
+    let area_id = first.target.object_id.clone();
+    let second_hint = add_candidate_area_hint(&system, &source_id, "distributed systems");
+
+    let duplicate = service.create_candidate_area_promotion(area_promotion_request(&second_hint));
+    assert!(matches!(
+        duplicate,
+        Err(ProposalError::CandidateArea { reason, .. }) if reason.contains("duplicates Area")
+    ));
+
+    let mut request = area_promotion_request(&second_hint);
+    request.target_area_id = Some(area_id.clone());
+    let confirmation = service.create_candidate_area_promotion(request).unwrap();
+    assert_eq!(confirmation.target.object_id, area_id);
+    assert!(!confirmation.target.new_object);
+    let outcome = runtime
+        .block_on(service.approve(&confirmation.proposal_id, "local-user"))
+        .unwrap();
+    assert_eq!(outcome.result, ApplicationResult::Applied);
+    let area_id = outcome.object_id.clone().unwrap();
+    let area = parse_area_page(
+        &std::fs::read_to_string(
+            system
+                .repository
+                .join("areas")
+                .join(format!("{area_id}.md")),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(area.candidate_lineage.len(), 2);
+}
+
+#[test]
+fn area_promotion_replay_repairs_the_index_without_a_second_commit() {
+    let system = test_system();
+    let (source_id, _) = ingest_and_extract(&system);
+    let candidate_area_id = add_candidate_area_hint(&system, &source_id, "Distributed Systems");
+    let base = proposal_service(&system);
+    let proposal = base
+        .create_candidate_area_promotion(area_promotion_request(&candidate_area_id))
+        .unwrap();
+    let service = ProposalService::new(
+        &system.repository,
+        system.config.clone(),
+        system.store.clone(),
+    )
+    .with_apply_fault(ApplyFault::AfterCommitBeforeIndex);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let failed = runtime.block_on(service.approve(&proposal.proposal_id, "local-user"));
+    assert!(failed.is_err());
+    let before = commit_count(&system);
+    let repaired = runtime
+        .block_on(service.approve(&proposal.proposal_id, "local-user"))
+        .unwrap();
+    assert_eq!(repaired.result, ApplicationResult::Applied);
+    assert_eq!(commit_count(&system), before);
+    assert!(
+        system
+            .store
+            .get_object(&proposal.target.object_id)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn area_assignment_changes_source_classification_without_moving_it() {
+    let system = test_system();
+    let (source_id, _) = ingest_and_extract(&system);
+    let hint = add_candidate_area_hint(&system, &source_id, "Distributed Systems");
+    let service = proposal_service(&system);
+    let area_proposal = service
+        .create_candidate_area_promotion(area_promotion_request(&hint))
+        .unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let area = runtime
+        .block_on(service.approve(&area_proposal.proposal_id, "local-user"))
+        .unwrap();
+    let area_id = area.object_id.clone().unwrap();
+    let source_path = system
+        .repository
+        .join("sources")
+        .join(format!("{source_id}.md"));
+    let mut request = assignment_request(&source_id);
+    request.primary_area_id = Some(area_id.clone());
+    request.topics = vec!["consensus".to_string(), "replication".to_string()];
+    let proposal = service.create_area_assignment(request).unwrap();
+    assert_eq!(proposal.kind.as_str(), "area_assignment");
+    let outcome = runtime
+        .block_on(service.approve(&proposal.proposal_id, "local-user"))
+        .unwrap();
+    assert_eq!(outcome.result, ApplicationResult::Applied);
+    let source =
+        llmcorpus_core::parse_source_manifest(&std::fs::read_to_string(&source_path).unwrap())
+            .unwrap();
+    assert_eq!(source.source.source_id, source_id);
+    assert_eq!(source.source.primary_area_id, Some(area_id));
+    assert_eq!(source.source.topics, vec!["consensus", "replication"]);
+}
+
+#[test]
+fn wiki_assignment_keeps_the_stable_page_path_and_allows_empty_area() {
+    let system = test_system();
+    let (_, _) = ingest_and_extract(&system);
+    let page_id = "page_01EXAMPLEULID00000000";
+    let page_path = system.repository.join("wiki").join(format!("{page_id}.md"));
+    std::fs::write(
+        &page_path,
+        "---\npage_id: page_01EXAMPLEULID00000000\ntitle: Related Topic\nlanguage: en\nprimary_area: null\ntopics: []\nsensitivity: local-only\nstatus: active\ncreated_at: 2026-12-17T00:00:00Z\nupdated_at: 2026-12-17T00:00:00Z\n---\n\n# Related Topic\n\n## Summary\n\nTopic summary.\n\n## Assertions\n\n_None_\n\n## Relationships\n\n_None_\n\n## Disputes\n\n_None_\n\n## Sources\n\n_None_\n",
+    ).unwrap();
+    let committed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&system.repository)
+        .args(["add", &format!("wiki/{page_id}.md")])
+        .output()
+        .unwrap();
+    assert!(committed.status.success());
+    let committed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&system.repository)
+        .args([
+            "-c",
+            "user.name=LLMCorpus Tests",
+            "-c",
+            "user.email=tests@local",
+            "commit",
+            "-m",
+            "test(wiki): add page",
+        ])
+        .output()
+        .unwrap();
+    assert!(committed.status.success());
+    let service = proposal_service(&system);
+    let proposal = service
+        .create_area_assignment(assignment_request(page_id))
+        .unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let outcome = runtime
+        .block_on(service.approve(&proposal.proposal_id, "local-user"))
+        .unwrap();
+    assert_eq!(outcome.result, ApplicationResult::Applied);
+    let page =
+        llmcorpus_core::parse_wiki_page(&std::fs::read_to_string(&page_path).unwrap()).unwrap();
+    assert_eq!(page.frontmatter.page_id, page_id);
+    assert!(page.frontmatter.primary_area.is_none());
+    assert_eq!(page.frontmatter.topics, vec!["consensus"]);
 }
 
 fn error_details(error: &ProposalError) -> Vec<String> {

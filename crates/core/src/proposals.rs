@@ -10,11 +10,15 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
+    areas::{
+        AREA_ID_PREFIX, AreaPageDocument, area_page_path, list_area_documents, parse_area_page,
+        render_area_page,
+    },
     chunks::CitationReference,
     config::{Config, Sensitivity},
     extraction::{
-        CandidateAssertion, CandidateRelationship, SourceManifest, parse_source_manifest,
-        render_source_page,
+        CandidateAreaHint, CandidateAssertion, CandidateRelationship, SourceManifest,
+        parse_source_manifest, render_source_page,
     },
     git,
     ids::StableId,
@@ -46,6 +50,7 @@ pub enum ProposalKind {
     CandidateAssertionPromotion,
     CandidateRelationshipPromotion,
     CandidateAreaPromotion,
+    AreaAssignment,
     HumanEdit,
     FeedbackCandidate,
     LifecycleChange,
@@ -57,6 +62,7 @@ impl ProposalKind {
             ProposalKind::CandidateAssertionPromotion => "candidate_assertion_promotion",
             ProposalKind::CandidateRelationshipPromotion => "candidate_relationship_promotion",
             ProposalKind::CandidateAreaPromotion => "candidate_area_promotion",
+            ProposalKind::AreaAssignment => "area_assignment",
             ProposalKind::HumanEdit => "human_edit",
             ProposalKind::FeedbackCandidate => "feedback_candidate",
             ProposalKind::LifecycleChange => "lifecycle_change",
@@ -70,6 +76,7 @@ impl ProposalKind {
                 Some(ProposalKind::CandidateRelationshipPromotion)
             }
             "candidate_area_promotion" => Some(ProposalKind::CandidateAreaPromotion),
+            "area_assignment" => Some(ProposalKind::AreaAssignment),
             "human_edit" => Some(ProposalKind::HumanEdit),
             "feedback_candidate" => Some(ProposalKind::FeedbackCandidate),
             "lifecycle_change" => Some(ProposalKind::LifecycleChange),
@@ -327,6 +334,25 @@ pub struct CandidateRelationshipPromotionRequest {
     pub actor: String,
 }
 
+/// One Candidate Area hint that a reviewer wants to confirm as an Area.
+#[derive(Debug, Clone)]
+pub struct CandidateAreaPromotionRequest {
+    pub candidate_area_id: String,
+    pub target_area_id: Option<String>,
+    pub reason: Option<String>,
+    pub actor: String,
+}
+
+/// One reviewed Source or Wiki classification change.
+#[derive(Debug, Clone)]
+pub struct AreaAssignmentRequest {
+    pub object_id: String,
+    pub primary_area_id: Option<String>,
+    pub topics: Vec<String>,
+    pub reason: Option<String>,
+    pub actor: String,
+}
+
 #[derive(Debug, Error)]
 pub enum ProposalError {
     #[error("proposal {proposal_id} does not exist")]
@@ -336,6 +362,11 @@ pub enum ProposalError {
     #[error("candidate relationship {candidate_relationship_id} cannot be promoted: {reason}")]
     CandidateRelationship {
         candidate_relationship_id: String,
+        reason: String,
+    },
+    #[error("candidate area {candidate_area_id} cannot be promoted: {reason}")]
+    CandidateArea {
+        candidate_area_id: String,
         reason: String,
     },
     #[error("proposal {proposal_id} cannot be approved: {reason}")]
@@ -357,6 +388,7 @@ impl ProposalError {
                 .map(|issue| issue.message().to_string())
                 .collect(),
             ProposalError::CandidateRelationship { reason, .. } => vec![reason.clone()],
+            ProposalError::CandidateArea { reason, .. } => vec![reason.clone()],
             _ => Vec::new(),
         }
     }
@@ -831,6 +863,506 @@ impl ProposalService {
         self.view_of(&document)
     }
 
+    /// Drafts one promotion proposal for exactly one Candidate Area hint.
+    pub fn create_candidate_area_promotion(
+        &self,
+        request: CandidateAreaPromotionRequest,
+    ) -> Result<ProposalView, ProposalError> {
+        let proposal_id = StableId::generate(PROPOSAL_ID_PREFIX)?.as_str().to_string();
+        let now = Utc::now().to_rfc3339();
+        let area_id = match &request.target_area_id {
+            Some(area_id) => area_id.clone(),
+            None => StableId::generate(AREA_ID_PREFIX)?.as_str().to_string(),
+        };
+        let area_path = area_page_path(&self.repository, &area_id);
+        let before_area_content = read_optional(&area_path)?;
+        let expected_before = before_area_content
+            .as_ref()
+            .map(|content| sha256_hex(content.as_bytes()));
+        let validated = self.revalidate_area_promotion(
+            &request.candidate_area_id,
+            &area_id,
+            &now,
+            expected_before.as_deref(),
+            None,
+        )?;
+        let target = ProposalTarget {
+            object_id: area_id.clone(),
+            object_title: validated.hint.title.clone(),
+            object_type: "area_page".to_string(),
+            file_path: Some(relative_path(&self.repository, &area_path).to_string()),
+            new_object: before_area_content.is_none(),
+            before_sha256: before_area_content
+                .as_ref()
+                .map(|content| sha256_hex(content.as_bytes())),
+            source_id: Some(validated.source.source.source_id.clone()),
+            candidate_status_before: Some(validated.hint.lifecycle_status.clone()),
+            assertion_id: None,
+        };
+        let evidence_chunk_ids = validated
+            .hint
+            .citations
+            .iter()
+            .map(|citation| citation.chunk_id.clone())
+            .collect::<Vec<_>>();
+        let validation_hash = sha256_hex(validated.new_area_content.as_bytes());
+        let frontmatter = ProposalFrontmatter {
+            proposal_id: proposal_id.clone(),
+            title: format!(
+                "Promote candidate area {}",
+                validated.hint.candidate_area_id
+            ),
+            kind: ProposalKind::CandidateAreaPromotion,
+            status: ProposalStatus::Proposed,
+            created_from: "extraction".to_string(),
+            author: request.actor,
+            risk: if target.new_object { "medium" } else { "low" }.to_string(),
+            extraction_id: Some(validated.hint.extraction_record_id.clone()),
+            candidate_id: Some(validated.hint.candidate_area_id.clone()),
+            source_id: Some(validated.source.source.source_id.clone()),
+            target: target.clone(),
+            affected_ids: vec![area_id, validated.hint.candidate_area_id.clone()],
+            evidence_chunk_ids,
+            sensitivity: self.config.sensitivity.default,
+            base_commit: git::head_commit(&self.repository)?,
+            validation_hash: Some(validation_hash),
+            validation_result: Some("passed".to_string()),
+            check_results: Vec::new(),
+            approver: None,
+            applied_commit_subject: None,
+            application: None,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let document = ProposalDocument {
+            frontmatter,
+            reason: request.reason.unwrap_or_else(|| {
+                format!(
+                    "Confirm candidate area {} as a human-approved Area Page.",
+                    validated.hint.candidate_area_id
+                )
+            }),
+            evidence: render_area_hint_evidence(&validated.hint),
+            before: render_before(&target, before_area_content.as_deref()),
+            after: render_after(&target, &validated.new_area_content),
+            validation: render_validation("passed", &[], &now),
+            application: render_application_pending(),
+        };
+        let path = self.proposal_path(&proposal_id);
+        std::fs::write(&path, render_proposal(&document)).map_err(other_error)?;
+        git::commit_paths(
+            &self.repository,
+            &self.config,
+            std::slice::from_ref(&path),
+            &format!("chore(proposals): propose {proposal_id}"),
+        )?;
+        let mut record = proposal_record_from_document(&document);
+        record.validation_result = Some("passed".to_string());
+        self.store.save_proposal(&record)?;
+        self.store.save_candidate(&CandidateRecord {
+            candidate_id: validated.hint.candidate_area_id.clone(),
+            kind: "area".to_string(),
+            source_id: validated.source.source.source_id.clone(),
+            extraction_id: validated.hint.extraction_record_id.clone(),
+            status: validated.hint.lifecycle_status.clone(),
+            proposal_id: Some(proposal_id),
+            confidence: validated.hint.confidence,
+        })?;
+        self.view_of(&document)
+    }
+
+    /// Drafts one reviewed Area/Topic assignment for one existing Source or Wiki Page.
+    pub fn create_area_assignment(
+        &self,
+        request: AreaAssignmentRequest,
+    ) -> Result<ProposalView, ProposalError> {
+        let proposal_id = StableId::generate(PROPOSAL_ID_PREFIX)?.as_str().to_string();
+        let now = Utc::now().to_rfc3339();
+        let (path, object_type, object_title, before_content, after_content) = self
+            .classification_snapshot(
+                &request.object_id,
+                request.primary_area_id.as_deref(),
+                &request.topics,
+                &now,
+            )?;
+        let mut affected_ids = vec![request.object_id.clone()];
+        if let Some(area_id) = &request.primary_area_id {
+            affected_ids.push(area_id.clone());
+        }
+        let target = ProposalTarget {
+            object_id: request.object_id.clone(),
+            object_title,
+            object_type,
+            file_path: Some(relative_path(&self.repository, &path).to_string()),
+            new_object: false,
+            before_sha256: Some(sha256_hex(before_content.as_bytes())),
+            source_id: request
+                .object_id
+                .starts_with("src_")
+                .then_some(request.object_id.clone()),
+            candidate_status_before: None,
+            assertion_id: None,
+        };
+        let validation_hash = sha256_hex(after_content.as_bytes());
+        let frontmatter = ProposalFrontmatter {
+            proposal_id: proposal_id.clone(),
+            title: format!("Assign classification to {}", target.object_id),
+            kind: ProposalKind::AreaAssignment,
+            status: ProposalStatus::Proposed,
+            created_from: "human_review".to_string(),
+            author: request.actor,
+            risk: "low".to_string(),
+            extraction_id: None,
+            candidate_id: None,
+            source_id: target.source_id.clone(),
+            target: target.clone(),
+            affected_ids,
+            evidence_chunk_ids: Vec::new(),
+            sensitivity: self.config.sensitivity.default,
+            base_commit: git::head_commit(&self.repository)?,
+            validation_hash: Some(validation_hash),
+            validation_result: Some("passed".to_string()),
+            check_results: Vec::new(),
+            approver: None,
+            applied_commit_subject: None,
+            application: None,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let document = ProposalDocument {
+            frontmatter,
+            reason: request.reason.unwrap_or_else(|| {
+                format!("Review the classification of {}.", target.object_id)
+            }),
+            evidence: "- classification: Area and Topic frontmatter only\n- stable id: unchanged\n- file path: unchanged".to_string(),
+            before: render_before(&target, Some(&before_content)),
+            after: render_after(&target, &after_content),
+            validation: render_validation("passed", &[], &now),
+            application: render_application_pending(),
+        };
+        let proposal_path = self.proposal_path(&proposal_id);
+        std::fs::write(&path, &after_content).map_err(other_error)?;
+        std::fs::write(&proposal_path, render_proposal(&document)).map_err(other_error)?;
+        git::commit_paths(
+            &self.repository,
+            &self.config,
+            std::slice::from_ref(&proposal_path),
+            &format!("chore(proposals): propose {proposal_id}"),
+        )?;
+        let mut record = proposal_record_from_document(&document);
+        record.validation_result = Some("passed".to_string());
+        self.store.save_proposal(&record)?;
+        self.view_of(&document)
+    }
+
+    /// Builds before/after Markdown for a classification-only frontmatter change.
+    fn classification_snapshot(
+        &self,
+        object_id: &str,
+        primary_area_id: Option<&str>,
+        topics: &[String],
+        timestamp: &str,
+    ) -> Result<(PathBuf, String, String, String, String), ProposalError> {
+        let invalid = |reason: String| ProposalError::Invalid {
+            proposal_id: object_id.to_string(),
+            reason,
+            issues: Vec::new(),
+        };
+        let mut topic_values = Vec::new();
+        for topic in topics {
+            let topic = topic.trim();
+            if topic.is_empty() {
+                return Err(invalid("topic labels cannot be empty".to_string()));
+            }
+            if !topic_values.contains(&topic.to_string()) {
+                topic_values.push(topic.to_string());
+            }
+        }
+        let area_is_valid = match primary_area_id {
+            Some(area_id) => list_area_documents(&self.repository)?.iter().any(|area| {
+                area.frontmatter.area_id == area_id && area.frontmatter.status == "active"
+            }),
+            None => true,
+        };
+        if !area_is_valid {
+            return Err(invalid(format!(
+                "primary area {primary_area_id:?} is not an active confirmed Area"
+            )));
+        }
+
+        let source_path = source_path(&self.repository, object_id);
+        if let Some(content) = read_optional(&source_path)? {
+            let mut document = parse_source_manifest(&content)?;
+            document.source.primary_area_id = primary_area_id.map(str::to_string);
+            document.source.topics = topic_values;
+            document.source.updated_at = timestamp.to_string();
+            let after = render_source_page(&document.source);
+            return Ok((
+                source_path,
+                "source_page".to_string(),
+                document.source.title,
+                content,
+                after,
+            ));
+        }
+        let wiki_path = wiki_page_path(&self.repository, object_id);
+        if let Some(content) = read_optional(&wiki_path)? {
+            let mut document = parse_wiki_page(&content)?;
+            document.frontmatter.primary_area = primary_area_id.map(str::to_string);
+            document.frontmatter.topics = topic_values;
+            document.frontmatter.updated_at = timestamp.to_string();
+            let after = render_wiki_page(&document);
+            return Ok((
+                wiki_path,
+                "wiki_page".to_string(),
+                document.frontmatter.title,
+                content,
+                after,
+            ));
+        }
+        Err(invalid(
+            "the object is not an existing Source or Wiki Page".to_string(),
+        ))
+    }
+
+    /// Revalidates one Candidate Area hint and builds its post-approval snapshots.
+    fn revalidate_area_promotion(
+        &self,
+        candidate_area_id: &str,
+        area_id: &str,
+        timestamp: &str,
+        expected_before: Option<&str>,
+        ignore_proposal_id: Option<&str>,
+    ) -> Result<ValidatedAreaPromotion, ProposalError> {
+        let (source, hint) = self
+            .find_source_with_candidate_area(candidate_area_id)?
+            .ok_or_else(|| ProposalError::CandidateArea {
+                candidate_area_id: candidate_area_id.to_string(),
+                reason: "the candidate area hint does not exist".to_string(),
+            })?;
+        if hint.lifecycle_status == "accepted" {
+            return Err(ProposalError::CandidateArea {
+                candidate_area_id: candidate_area_id.to_string(),
+                reason: "the candidate area is already promoted".to_string(),
+            });
+        }
+        if hint.lifecycle_status == "rejected" {
+            return Err(ProposalError::CandidateArea {
+                candidate_area_id: candidate_area_id.to_string(),
+                reason: "the candidate area was rejected".to_string(),
+            });
+        }
+        if !PROMOTABLE_CANDIDATE_STATUSES.contains(&hint.lifecycle_status.as_str()) {
+            return Err(ProposalError::CandidateArea {
+                candidate_area_id: candidate_area_id.to_string(),
+                reason: format!(
+                    "the candidate area status {} is not promotable",
+                    hint.lifecycle_status
+                ),
+            });
+        }
+        if !(0.0..=1.0).contains(&hint.confidence) {
+            return Err(ProposalError::CandidateArea {
+                candidate_area_id: candidate_area_id.to_string(),
+                reason: "the candidate area confidence is outside 0.0 to 1.0".to_string(),
+            });
+        }
+        if self.open_area_proposal(candidate_area_id, ignore_proposal_id)? {
+            return Err(ProposalError::CandidateArea {
+                candidate_area_id: candidate_area_id.to_string(),
+                reason: "the candidate area already has an open promotion proposal".to_string(),
+            });
+        }
+        self.store
+            .validate_citations(&hint.citations)
+            .map_err(|error| ProposalError::CandidateArea {
+                candidate_area_id: candidate_area_id.to_string(),
+                reason: error.to_string(),
+            })?;
+        for citation in &hint.citations {
+            if citation.chunk_set_id != source.source.chunk_set_id {
+                return Err(ProposalError::CandidateArea {
+                    candidate_area_id: candidate_area_id.to_string(),
+                    reason: format!(
+                        "the citation belongs to chunk set {}, not {}",
+                        citation.chunk_set_id, source.source.chunk_set_id
+                    ),
+                });
+            }
+        }
+
+        let area_path = area_page_path(&self.repository, area_id);
+        let current = read_optional(&area_path)?;
+        let mut errors = Vec::new();
+        if let Some(existing) = &current {
+            let document = match parse_area_page(existing) {
+                Ok(document) => Some(document),
+                Err(error) => {
+                    errors.push(ValidationIssue::Invalid(error.to_string()));
+                    None
+                }
+            };
+            if let Some(document) = document {
+                if document.frontmatter.area_id != area_id {
+                    errors.push(ValidationIssue::Invalid(format!(
+                        "the target Area Page id is {}, not {area_id}",
+                        document.frontmatter.area_id
+                    )));
+                }
+                if (document.matches_name(&hint.title)
+                    || hint
+                        .aliases
+                        .iter()
+                        .any(|alias| document.matches_name(alias)))
+                    && document.frontmatter.area_id != area_id
+                {
+                    errors.push(ValidationIssue::Invalid(format!(
+                        "the candidate title or alias duplicates Area {}",
+                        document.frontmatter.area_id
+                    )));
+                }
+                if document.frontmatter.status != "active" {
+                    errors.push(ValidationIssue::Invalid(format!(
+                        "target Area lifecycle {} is not active",
+                        document.frontmatter.status
+                    )));
+                }
+            }
+            let actual_before = sha256_hex(existing.as_bytes());
+            if expected_before != Some(actual_before.as_str()) {
+                errors.push(ValidationIssue::Ambiguous(
+                    "the target Area Page changed after the proposal was drafted".to_string(),
+                ));
+            }
+        } else if expected_before.is_some() {
+            errors.push(ValidationIssue::Ambiguous(
+                "the target Area Page no longer exists".to_string(),
+            ));
+        }
+        for area in list_area_documents(&self.repository)? {
+            if area.frontmatter.area_id == area_id {
+                continue;
+            }
+            if area.matches_name(&hint.title)
+                || hint.aliases.iter().any(|alias| area.matches_name(alias))
+            {
+                errors.push(ValidationIssue::Invalid(format!(
+                    "the candidate title or alias duplicates Area {}",
+                    area.frontmatter.area_id
+                )));
+            }
+        }
+        if hint.title.trim().is_empty() {
+            errors.push(ValidationIssue::Invalid(
+                "the candidate area title is empty".to_string(),
+            ));
+        }
+        if !errors.is_empty() {
+            return Err(self.invalid_document_errors(candidate_area_id, errors));
+        }
+
+        let mut area = match current {
+            Some(ref content) => parse_area_page(content)?,
+            None => AreaPageDocument::new(
+                area_id,
+                hint.title.trim(),
+                hint.aliases.clone(),
+                hint.inclusion_criteria.trim(),
+                self.config.sensitivity.default,
+                timestamp,
+            ),
+        };
+        if !area
+            .candidate_lineage
+            .iter()
+            .any(|entry| entry.candidate_area_id == hint.candidate_area_id)
+        {
+            area.candidate_lineage.push(crate::areas::AreaLineageEntry {
+                candidate_area_id: hint.candidate_area_id.clone(),
+                source_id: source.source.source_id.clone(),
+                extraction_record_id: hint.extraction_record_id.clone(),
+                confidence: hint.confidence,
+                promoted_at: timestamp.to_string(),
+            });
+        }
+        area.frontmatter.updated_at = timestamp.to_string();
+        area.history.push(format!(
+            "confirmed candidate {} from source {}",
+            hint.candidate_area_id, source.source.source_id
+        ));
+        let new_area_content = render_area_page(&area);
+
+        let mut new_source = source.clone();
+        new_source.source.updated_at = timestamp.to_string();
+        if let Some(hint) = new_source
+            .source
+            .candidate_area_hints
+            .iter_mut()
+            .find(|hint| hint.candidate_area_id == candidate_area_id)
+        {
+            hint.lifecycle_status = "accepted".to_string();
+            hint.promoted_area_id = Some(area_id.to_string());
+        }
+        let new_source_content = render_source_page(&new_source.source);
+        Ok(ValidatedAreaPromotion {
+            source: new_source,
+            hint,
+            new_area_content,
+            new_source_content,
+        })
+    }
+
+    fn open_area_proposal(
+        &self,
+        candidate_area_id: &str,
+        ignore_proposal_id: Option<&str>,
+    ) -> Result<bool, ProposalError> {
+        for document in self.list_documents()? {
+            if document.frontmatter.kind == ProposalKind::CandidateAreaPromotion
+                && document.frontmatter.status == ProposalStatus::Proposed
+                && document.frontmatter.candidate_id.as_deref() == Some(candidate_area_id)
+                && document.frontmatter.proposal_id.as_str()
+                    != ignore_proposal_id.unwrap_or_default()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn find_source_with_candidate_area(
+        &self,
+        candidate_area_id: &str,
+    ) -> Result<Option<(SourceManifest, CandidateAreaHint)>, ConfigError> {
+        for document in self.list_source_documents()? {
+            let found = document
+                .source
+                .candidate_area_hints
+                .iter()
+                .find(|hint| hint.candidate_area_id == candidate_area_id)
+                .cloned();
+            if let Some(hint) = found {
+                return Ok(Some((document, hint)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn invalid_document_errors(
+        &self,
+        candidate_area_id: &str,
+        issues: Vec<ValidationIssue>,
+    ) -> ProposalError {
+        ProposalError::CandidateArea {
+            candidate_area_id: candidate_area_id.to_string(),
+            reason: issues
+                .iter()
+                .map(ValidationIssue::message)
+                .collect::<Vec<_>>()
+                .join("; "),
+        }
+    }
+
     /// Revalidates one Candidate Relationship before it becomes a Relationship Record.
     fn revalidate_relationship_promotion(
         &self,
@@ -1085,6 +1617,12 @@ impl ProposalService {
         }
         if document.frontmatter.kind == ProposalKind::CandidateRelationshipPromotion {
             return self.approve_relationship_promotion(&document, actor).await;
+        }
+        if document.frontmatter.kind == ProposalKind::CandidateAreaPromotion {
+            return self.approve_area_promotion(&document, actor).await;
+        }
+        if document.frontmatter.kind == ProposalKind::AreaAssignment {
+            return self.approve_area_assignment(&document, actor).await;
         }
         if document.frontmatter.kind != ProposalKind::CandidateAssertionPromotion {
             return Err(ProposalError::Invalid {
@@ -1616,6 +2154,414 @@ impl ProposalService {
             errors: Vec::new(),
             message: "the proposal was already applied; the derived index was repaired".to_string(),
         })
+    }
+
+    /// Applies one Candidate Area promotion as one atomic authoritative change.
+    async fn approve_area_promotion(
+        &self,
+        document: &ProposalDocument,
+        actor: &str,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let Some(candidate_area_id) = document.frontmatter.candidate_id.clone() else {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the proposal does not name a candidate area".to_string(),
+                issues: Vec::new(),
+            });
+        };
+        if document.frontmatter.status == ProposalStatus::Rejected {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the proposal was already rejected".to_string(),
+                issues: Vec::new(),
+            });
+        }
+        if document.frontmatter.status == ProposalStatus::Applied {
+            return self.replay_area_promotion(document);
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let area_id = document.frontmatter.target.object_id.clone();
+        let validation = match self.revalidate_area_promotion(
+            &candidate_area_id,
+            &area_id,
+            &now,
+            document.frontmatter.target.before_sha256.as_deref(),
+            Some(&proposal_id),
+        ) {
+            Ok(validation) => validation,
+            Err(error) => {
+                self.record_validation_failure(document, &error)?;
+                return Err(error);
+            }
+        };
+        let commit_subject =
+            format!("feat(knowledge): promote the candidate area {candidate_area_id} to {area_id}");
+        let commit_message =
+            format!("{commit_subject}\n\nproposal_id: {proposal_id}\napproved_by: {actor}");
+        let mut applied = document.clone();
+        applied.frontmatter.status = ProposalStatus::Applied;
+        applied.frontmatter.updated_at = now.clone();
+        applied.frontmatter.approver = Some(actor.to_string());
+        applied.frontmatter.applied_commit_subject = Some(commit_subject.clone());
+        applied.frontmatter.validation_result = Some("passed".to_string());
+        applied.frontmatter.check_results = Vec::new();
+        applied.frontmatter.application = Some(ProposalApplication {
+            result: ApplicationResult::Applied,
+            actor: actor.to_string(),
+            at: now.clone(),
+            base_commit: document.frontmatter.base_commit.clone(),
+            commit_subject: Some(commit_subject.clone()),
+            error: None,
+        });
+        applied.after = render_after(&document.frontmatter.target, &validation.new_area_content);
+        applied.validation = render_validation("passed", &[], &now);
+        applied.application = render_application(
+            "applied",
+            actor,
+            &now,
+            document.frontmatter.base_commit.as_deref(),
+            Some(&commit_subject),
+            None,
+        );
+
+        let proposal_path = self.proposal_path(&proposal_id);
+        let area_path = area_page_path(&self.repository, &area_id);
+        let source_path = source_path(&self.repository, &validation.source.source.source_id);
+        let original_area = read_optional(&area_path)?;
+        let original_source = read_optional(&source_path)?;
+        let original_proposal = read_optional(&proposal_path)?;
+        let write_result = (|| -> Result<(), ConfigError> {
+            std::fs::create_dir_all(self.repository.join("areas")).map_err(other_error)?;
+            std::fs::write(&area_path, &validation.new_area_content).map_err(other_error)?;
+            std::fs::write(&source_path, &validation.new_source_content).map_err(other_error)?;
+            std::fs::write(&proposal_path, render_proposal(&applied)).map_err(other_error)?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            self.restore_files(&[
+                (&area_path, original_area.as_deref()),
+                (&source_path, original_source.as_deref()),
+                (&proposal_path, original_proposal.as_deref()),
+            ]);
+            return Err(ProposalError::Config(error));
+        }
+
+        let paths = vec![
+            area_path.clone(),
+            source_path.clone(),
+            proposal_path.clone(),
+        ];
+        let commit =
+            match git::commit_paths(&self.repository, &self.config, &paths, &commit_message) {
+                Ok(commit) => commit,
+                Err(error) => {
+                    self.restore_files(&[
+                        (&area_path, original_area.as_deref()),
+                        (&source_path, original_source.as_deref()),
+                        (&proposal_path, original_proposal.as_deref()),
+                    ]);
+                    return Err(self.record_failure(document, actor, &error.to_string()));
+                }
+            };
+
+        if self.fault == Some(ApplyFault::AfterCommitBeforeIndex) {
+            return Err(ProposalError::Config(other_error(format!(
+                "the area was committed as {commit} but the derived index update failed; replay the proposal to repair the index"
+            ))));
+        }
+
+        self.store.save_source(&validation.source.source)?;
+        self.store.save_candidate(&CandidateRecord {
+            candidate_id: validation.hint.candidate_area_id.clone(),
+            kind: "area".to_string(),
+            source_id: validation.source.source.source_id.clone(),
+            extraction_id: validation.hint.extraction_record_id.clone(),
+            status: "accepted".to_string(),
+            proposal_id: Some(proposal_id.clone()),
+            confidence: validation.hint.confidence,
+        })?;
+        self.rebuild_knowledge_index()?;
+        let mut record = proposal_record_from_document(&applied);
+        record.status = ProposalStatus::Applied.as_str().to_string();
+        record.validation_result = Some("passed".to_string());
+        record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
+        record.application_actor = Some(actor.to_string());
+        record.application_at = Some(now);
+        self.store.save_proposal(&record)?;
+        self.store.set_proposal_application(&proposal_id, &commit)?;
+
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit: Some(commit),
+            assertion_id: None,
+            object_id: Some(area_id),
+            candidate_id: Some(candidate_area_id),
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the candidate area became one human-confirmed Area Page".to_string(),
+        })
+    }
+
+    /// Repairs the derived index of an already applied area promotion.
+    fn replay_area_promotion(
+        &self,
+        document: &ProposalDocument,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let area_id = document.frontmatter.target.object_id.clone();
+        let candidate_area_id = document
+            .frontmatter
+            .candidate_id
+            .clone()
+            .unwrap_or_default();
+        let commit = self
+            .store
+            .get_proposal(&proposal_id)
+            .ok()
+            .flatten()
+            .and_then(|record| record.application_commit);
+        if let Some(source_hint) = self.find_source_with_candidate_area(&candidate_area_id)? {
+            self.store.save_source(&source_hint.0.source)?;
+            self.store.save_candidate(&CandidateRecord {
+                candidate_id: source_hint.1.candidate_area_id,
+                kind: "area".to_string(),
+                source_id: source_hint.0.source.source_id,
+                extraction_id: source_hint.1.extraction_record_id,
+                status: source_hint.1.lifecycle_status,
+                proposal_id: Some(proposal_id.clone()),
+                confidence: source_hint.1.confidence,
+            })?;
+        }
+        self.rebuild_knowledge_index()?;
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit,
+            assertion_id: None,
+            object_id: Some(area_id),
+            candidate_id: document.frontmatter.candidate_id.clone(),
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the proposal was already applied; the derived index was rebuilt".to_string(),
+        })
+    }
+
+    /// Applies one classification assignment without moving the object.
+    async fn approve_area_assignment(
+        &self,
+        document: &ProposalDocument,
+        actor: &str,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        if document.frontmatter.status == ProposalStatus::Rejected {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the proposal was already rejected".to_string(),
+                issues: Vec::new(),
+            });
+        }
+        if document.frontmatter.status == ProposalStatus::Applied {
+            return self.replay_area_assignment(document);
+        }
+        let target = &document.frontmatter.target;
+        let Some(file_path) = target.file_path.clone() else {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the assignment proposal does not name a file".to_string(),
+                issues: Vec::new(),
+            });
+        };
+        let absolute = self.repository.join(&file_path);
+        let Some(after_content) = read_optional(&absolute)? else {
+            let error = ProposalError::Invalid {
+                proposal_id: proposal_id.clone(),
+                reason: "the object no longer exists".to_string(),
+                issues: vec![ValidationIssue::Ambiguous(
+                    "the assigned object was removed after drafting".to_string(),
+                )],
+            };
+            self.record_validation_failure(document, &error)?;
+            return Err(error);
+        };
+        let current_hash = sha256_hex(after_content.as_bytes());
+        if document.frontmatter.validation_hash.as_deref() != Some(current_hash.as_str()) {
+            let error = ProposalError::Invalid {
+                proposal_id: proposal_id.clone(),
+                reason: "the object classification changed after drafting".to_string(),
+                issues: vec![ValidationIssue::Ambiguous(
+                    "the working tree no longer matches the captured classification".to_string(),
+                )],
+            };
+            self.record_validation_failure(document, &error)?;
+            return Err(error);
+        }
+        let head = git::head_commit(&self.repository)?;
+        let head_content =
+            git::file_at_commit(&self.repository, head.as_deref().unwrap_or(""), &file_path)?;
+        let before_matches = match (&target.before_sha256, &head_content) {
+            (Some(expected), Some(content)) => &sha256_hex(content.as_bytes()) == expected,
+            (None, None) => true,
+            _ => false,
+        };
+        if !before_matches {
+            let error = ProposalError::Invalid {
+                proposal_id: proposal_id.clone(),
+                reason: "Git HEAD no longer matches the captured before state".to_string(),
+                issues: vec![ValidationIssue::Ambiguous(
+                    "the authoritative object changed after the proposal was drafted".to_string(),
+                )],
+            };
+            self.record_validation_failure(document, &error)?;
+            return Err(error);
+        }
+        self.validate_classification_content(&file_path, &after_content)?;
+
+        let now = Utc::now().to_rfc3339();
+        let commit_subject = format!(
+            "feat(knowledge): assign the classification of {}",
+            target.object_id
+        );
+        let commit_message =
+            format!("{commit_subject}\n\nproposal_id: {proposal_id}\napproved_by: {actor}");
+        let mut applied = document.clone();
+        applied.frontmatter.status = ProposalStatus::Applied;
+        applied.frontmatter.updated_at = now.clone();
+        applied.frontmatter.approver = Some(actor.to_string());
+        applied.frontmatter.applied_commit_subject = Some(commit_subject.clone());
+        applied.frontmatter.validation_result = Some("passed".to_string());
+        applied.frontmatter.check_results = Vec::new();
+        applied.frontmatter.application = Some(ProposalApplication {
+            result: ApplicationResult::Applied,
+            actor: actor.to_string(),
+            at: now.clone(),
+            base_commit: head,
+            commit_subject: Some(commit_subject.clone()),
+            error: None,
+        });
+        applied.validation = render_validation("passed", &[], &now);
+        applied.application = render_application(
+            "applied",
+            actor,
+            &now,
+            document.frontmatter.base_commit.as_deref(),
+            Some(&commit_subject),
+            None,
+        );
+        let proposal_path = self.proposal_path(&proposal_id);
+        let original_file = read_optional(&absolute)?;
+        let original_proposal = read_optional(&proposal_path)?;
+        let write_result = (|| -> Result<(), ConfigError> {
+            std::fs::write(&absolute, &after_content).map_err(other_error)?;
+            std::fs::write(&proposal_path, render_proposal(&applied)).map_err(other_error)?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            self.restore_files(&[
+                (&absolute, original_file.as_deref()),
+                (&proposal_path, original_proposal.as_deref()),
+            ]);
+            return Err(ProposalError::Config(error));
+        }
+        let commit = match git::commit_paths(
+            &self.repository,
+            &self.config,
+            &[absolute.clone(), proposal_path.clone()],
+            &commit_message,
+        ) {
+            Ok(commit) => commit,
+            Err(error) => {
+                self.restore_files(&[
+                    (&absolute, original_file.as_deref()),
+                    (&proposal_path, original_proposal.as_deref()),
+                ]);
+                return Err(self.record_failure(document, actor, &error.to_string()));
+            }
+        };
+        self.rebuild_knowledge_index()?;
+        let mut record = proposal_record_from_document(&applied);
+        record.status = ProposalStatus::Applied.as_str().to_string();
+        record.validation_result = Some("passed".to_string());
+        record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
+        record.application_actor = Some(actor.to_string());
+        record.application_at = Some(now);
+        self.store.save_proposal(&record)?;
+        self.store.set_proposal_application(&proposal_id, &commit)?;
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit: Some(commit),
+            assertion_id: None,
+            object_id: Some(target.object_id.clone()),
+            candidate_id: None,
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the classification was applied without moving the object".to_string(),
+        })
+    }
+
+    fn replay_area_assignment(
+        &self,
+        document: &ProposalDocument,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let commit = self
+            .store
+            .get_proposal(&proposal_id)
+            .ok()
+            .flatten()
+            .and_then(|record| record.application_commit);
+        self.rebuild_knowledge_index()?;
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit,
+            assertion_id: None,
+            object_id: Some(document.frontmatter.target.object_id.clone()),
+            candidate_id: None,
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the proposal was already applied; the derived index was rebuilt".to_string(),
+        })
+    }
+
+    fn validate_classification_content(
+        &self,
+        file_path: &str,
+        content: &str,
+    ) -> Result<(), ProposalError> {
+        let (primary_area_id, topics) = if file_path.starts_with("sources/") {
+            let manifest = parse_source_manifest(content).map_err(ProposalError::Config)?;
+            (manifest.source.primary_area_id, manifest.source.topics)
+        } else {
+            let page = parse_wiki_page(content).map_err(ProposalError::Config)?;
+            (page.frontmatter.primary_area, page.frontmatter.topics)
+        };
+        if let Some(area_id) = primary_area_id
+            && !list_area_documents(&self.repository)?.iter().any(|area| {
+                area.frontmatter.area_id == area_id && area.frontmatter.status == "active"
+            })
+        {
+            return Err(ProposalError::Invalid {
+                proposal_id: file_path.to_string(),
+                reason: format!("assigned area {area_id} is not active"),
+                issues: Vec::new(),
+            });
+        }
+        if topics.iter().any(|topic| topic.trim().is_empty()) {
+            return Err(ProposalError::Invalid {
+                proposal_id: file_path.to_string(),
+                reason: "assigned topic labels cannot be empty".to_string(),
+                issues: Vec::new(),
+            });
+        }
+        Ok(())
     }
 
     async fn apply(
@@ -2489,6 +3435,13 @@ struct ValidatedRelationshipPromotion {
     new_source_content: String,
 }
 
+struct ValidatedAreaPromotion {
+    source: SourceManifest,
+    hint: CandidateAreaHint,
+    new_area_content: String,
+    new_source_content: String,
+}
+
 /// Builds the index projection of a proposal record.
 pub fn proposal_record_from_document(document: &ProposalDocument) -> ProposalRecord {
     let frontmatter = &document.frontmatter;
@@ -2708,6 +3661,30 @@ fn render_relationship_evidence(validation: &ValidatedRelationshipPromotion) -> 
         validation.candidate.extraction_record_id, validation.source.source.source_id
     ));
     for citation in &validation.candidate.citations {
+        evidence.push_str(&format!(
+            "- `{}` in chunk set `{}` (sha256 `{}`)\n",
+            citation.chunk_id, citation.chunk_set_id, citation.content_sha256
+        ));
+    }
+    evidence.trim_end().to_string()
+}
+
+fn render_area_hint_evidence(hint: &CandidateAreaHint) -> String {
+    let mut evidence = format!(
+        "- candidate area: {}\n- title: {}\n- aliases: {}\n- confidence: {:.2}\n- extraction: {}\n",
+        hint.candidate_area_id,
+        hint.title,
+        hint.aliases.join("; "),
+        hint.confidence,
+        hint.extraction_record_id
+    );
+    if !hint.inclusion_criteria.is_empty() {
+        evidence.push_str(&format!(
+            "- inclusion criteria: {}\n",
+            hint.inclusion_criteria
+        ));
+    }
+    for citation in &hint.citations {
         evidence.push_str(&format!(
             "- `{}` in chunk set `{}` (sha256 `{}`)\n",
             citation.chunk_id, citation.chunk_set_id, citation.content_sha256

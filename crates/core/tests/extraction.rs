@@ -187,7 +187,19 @@ fn valid_output(chunks: &[Value]) -> String {
             "confidence": 0.7,
             "citations": [relationship_citation]
         }],
-        "candidate_classifications": ["technical-reference"]
+        "candidate_classifications": ["technical-reference"],
+        "candidate_area_hints": [{
+            "title": "Distributed Systems",
+            "aliases": ["Distribution"],
+            "confidence": 0.8,
+            "inclusion_criteria": "Evidence about consensus and replication.",
+            "citations": [assertion_citation]
+        }],
+        "candidate_topic_hints": [{
+            "title": "consensus",
+            "confidence": 0.9,
+            "citations": [assertion_citation]
+        }]
     })
     .to_string()
 }
@@ -297,6 +309,23 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
         "Example Evidence"
     );
     assert_eq!(source.candidate_relationships[0].from_page_id, None);
+    assert_eq!(source.candidate_area_hints.len(), 1);
+    let area_hint = &source.candidate_area_hints[0];
+    assert!(area_hint.candidate_area_id.starts_with("carea_"));
+    assert_eq!(area_hint.title, "Distributed Systems");
+    assert_eq!(area_hint.aliases, vec!["Distribution"]);
+    assert_eq!(area_hint.confidence, 0.8);
+    assert_eq!(
+        area_hint.inclusion_criteria,
+        "Evidence about consensus and replication."
+    );
+    assert_eq!(area_hint.lifecycle_status, "new");
+    assert_eq!(area_hint.extraction_record_id, source.extraction_record_id);
+    assert_eq!(source.candidate_topic_hints.len(), 1);
+    let topic_hint = &source.candidate_topic_hints[0];
+    assert!(topic_hint.candidate_topic_id.starts_with("ctopic_"));
+    assert_eq!(topic_hint.title, "consensus");
+    assert_eq!(topic_hint.lifecycle_status, "new");
 
     let page_path = system
         .repository
@@ -309,6 +338,8 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
         "## Structure",
         "## Candidate Assertions",
         "## Candidate Relationships",
+        "## Candidate Areas",
+        "## Candidate Topics",
         "## Related Wiki Pages",
     ] {
         assert!(page.contains(heading), "missing {heading}");
@@ -336,7 +367,7 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
         .join(&source.source_id)
         .join(format!("{}.yaml", record.extraction_id));
     let extraction_yaml = std::fs::read_to_string(extraction_path).unwrap();
-    assert!(extraction_yaml.contains("prompt_template_id: source-extraction-v2"));
+    assert!(extraction_yaml.contains("prompt_template_id: source-extraction-v3"));
     assert!(extraction_yaml.contains("prompt_tokens: 21"));
     assert!(!extraction_yaml.contains("First evidence."));
     let status = std::process::Command::new("git")
@@ -364,8 +395,8 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
 fn assert_extraction_record(record: &ExtractionRecord) {
     assert!(record.extraction_id.starts_with("ext_"));
     assert!(record.source_id.is_some());
-    assert_eq!(record.prompt_template_id, "source-extraction-v2");
-    assert_eq!(record.prompt_schema_version, "source-extraction-schema-v2");
+    assert_eq!(record.prompt_template_id, "source-extraction-v3");
+    assert_eq!(record.prompt_schema_version, "source-extraction-schema-v3");
     assert_eq!(record.input_chunks.len(), 2);
     assert_eq!(record.output_sha256.as_deref().map(str::len), Some(64));
     assert!(record.completed_at.is_some());

@@ -1,3 +1,4 @@
+pub mod areas;
 pub mod chunks;
 pub mod config;
 pub mod edits;
@@ -20,6 +21,10 @@ pub mod search;
 pub mod storage;
 pub mod wiki;
 
+pub use areas::{
+    AreaLineageEntry, AreaPageDocument, AreaPageFrontmatter, AreaPageLink, AreaView,
+    area_page_path, area_view, list_area_documents, parse_area_page, render_area_page,
+};
 pub use chunks::{
     CHUNKING_ALGORITHM, ChunkDraft, ChunkRecord, ChunkSetManifest, ChunkSetRecord,
     CitationReference, CitationValidationError, segment_markdown,
@@ -35,10 +40,11 @@ pub use edits::{
     WATCHED_DIRECTORIES,
 };
 pub use extraction::{
-    CandidateAssertion, CandidateRelationship, ExtractionRecord, ExtractionReport,
-    ExtractionService, IngestionModelClient, ModelCompletionRequest, ModelCompletionResponse,
-    ModelUsage, OpenAiCompatibleModelClient, PROMPT_SCHEMA_VERSION, PROMPT_TEMPLATE,
-    PROMPT_TEMPLATE_ID, SourceManifest, SourceRecord, parse_source_manifest, render_source_page,
+    CandidateAreaHint, CandidateAssertion, CandidateRelationship, CandidateTopicHint,
+    ExtractionRecord, ExtractionReport, ExtractionService, IngestionModelClient,
+    ModelCompletionRequest, ModelCompletionResponse, ModelUsage, OpenAiCompatibleModelClient,
+    PROMPT_SCHEMA_VERSION, PROMPT_TEMPLATE, PROMPT_TEMPLATE_ID, SourceManifest, SourceRecord,
+    parse_source_manifest, render_source_page,
 };
 pub use feedback::{
     ConfirmFeedbackRequest, FEEDBACK_PROMPT_SCHEMA_VERSION, FEEDBACK_PROMPT_TEMPLATE,
@@ -48,7 +54,8 @@ pub use ids::StableId;
 pub use ingestion::{RawIngestionReport, RawIngestionService};
 pub use knowledge_index::{KnowledgeIndex, RebuildReport};
 pub use proposals::{
-    ApplicationResult, ApplyFault, AssertionRecord, CandidatePromotionRequest, CandidateRecord,
+    ApplicationResult, ApplyFault, AreaAssignmentRequest, AssertionRecord,
+    CandidateAreaPromotionRequest, CandidatePromotionRequest, CandidateRecord,
     CandidateRelationshipPromotionRequest, HumanEditRequest, ObjectRecord, ProposalApplication,
     ProposalApplicationOutcome, ProposalDocument, ProposalError, ProposalFrontmatter, ProposalKind,
     ProposalRecord, ProposalService, ProposalStatus, ProposalTarget, ProposalView,
