@@ -47,6 +47,7 @@ fn fixture() -> Fixture {
     let remote = workspace.path().join("remote.git");
     std::process::Command::new("git")
         .arg("init")
+        .arg("--initial-branch=main")
         .arg(&repository)
         .output()
         .unwrap();
