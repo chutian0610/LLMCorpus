@@ -379,16 +379,80 @@ fn extraction_succeeds_replays_and_keeps_prompts_out_of_git() {
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&status.stdout).trim(), "");
 
-    let replay = runtime.block_on(service.run_once()).unwrap();
+    let commits_before_reopen = {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&system.repository)
+            .args(["rev-list", "--count", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let source_id = source.source_id.clone();
+    let extraction_id = record.extraction_id.clone();
+    drop(sources);
+    drop(service);
+    let connection =
+        rusqlite::Connection::open(system.config.runtime.home.join("index.sqlite3")).unwrap();
+    connection.execute("DELETE FROM sources", []).unwrap();
+    connection
+        .execute("DELETE FROM extraction_records", [])
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE ingestion_tasks SET state = 'extracting' WHERE task_key LIKE 'extraction:%'",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+    let reopened_store = {
+        drop(system.store);
+        RuntimeStore::open(&system.config.runtime.home).unwrap()
+    };
+    let reopened_service = ExtractionService::new(
+        system.repository.clone(),
+        system.config.clone(),
+        reopened_store.clone(),
+        client.clone(),
+    );
+    let replay = runtime.block_on(reopened_service.run_once()).unwrap();
     assert_eq!(report.skipped.len(), 0);
     assert_eq!(replay.processed.len(), 0);
     assert_eq!(replay.skipped.len(), 1);
     assert_eq!(client.call_count(), 1);
-    system.store.reset_projections().unwrap();
-    let replayed_projection = runtime.block_on(service.run_once()).unwrap();
+    assert_eq!(reopened_store.list_sources().unwrap().len(), 1);
+    assert_eq!(
+        reopened_store
+            .list_extraction_records()
+            .unwrap()
+            .iter()
+            .filter(|record| record.extraction_id == extraction_id)
+            .count(),
+        1
+    );
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&system.repository)
+        .args(["rev-list", "--count", "HEAD"])
+        .output()
+        .unwrap();
+    let commits_after_reopen: usize = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(commits_after_reopen, commits_before_reopen);
+    reopened_store.reset_projections().unwrap();
+    let replayed_projection = runtime.block_on(reopened_service.run_once()).unwrap();
     assert_eq!(replayed_projection.processed.len(), 0);
-    assert_eq!(system.store.list_sources().unwrap().len(), 1);
-    assert_eq!(system.store.list_extraction_records().unwrap().len(), 1);
+    assert_eq!(reopened_store.list_sources().unwrap().len(), 1);
+    assert_eq!(reopened_store.list_extraction_records().unwrap().len(), 1);
+    assert_eq!(
+        source_id,
+        reopened_store.list_sources().unwrap()[0].source_id
+    );
     assert_eq!(client.call_count(), 1);
 }
 

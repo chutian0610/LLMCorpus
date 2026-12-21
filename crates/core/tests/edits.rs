@@ -670,14 +670,19 @@ async fn a_failed_index_update_is_repaired_by_replaying_the_proposal() {
         "the failure names the repair: {error}"
     );
 
-    let outcome = proposals(&system)
-        .approve(&proposal_id, "reviewer")
-        .await
-        .unwrap();
+    let repository = system.repository.clone();
+    let runtime_home = system.config.runtime.home.clone();
+    let runtime_config = system.config.clone();
+    let reopened_store = {
+        drop(system.store);
+        RuntimeStore::open(&runtime_home).unwrap()
+    };
+    let proposals =
+        ProposalService::new(repository.clone(), runtime_config, reopened_store.clone());
+    let outcome = proposals.approve(&proposal_id, "reviewer").await.unwrap();
     assert_eq!(outcome.result, llmcorpus_core::ApplicationResult::Applied);
     assert!(outcome.commit.is_some());
-    let hits = system
-        .store
+    let hits = reopened_store
         .search(&SearchQuery::new("new fact", Sensitivity::LocalOnly))
         .unwrap();
     assert_eq!(hits.total, 1, "the replay repairs the derived index");
