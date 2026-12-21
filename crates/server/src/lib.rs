@@ -6,6 +6,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use llmcorpus_core::{
+    GitSyncService, RawResidencyService, RawTargetStatus, ResidencyError, SyncError,
+};
 use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
@@ -14,7 +17,7 @@ use llmcorpus_core::{
     DisputeResolutionRequest, ExtractionService, FeedbackService, GraphRequest, HumanEditService,
     KnowledgeIndex, OpenAiCompatibleModelClient, OpenAiCompatibleQueryModelClient, ProposalError,
     ProposalKind, ProposalService, ProposalStatus, QueryRequest, QueryService, RawIngestionService,
-    ReadingService, RuntimeStore, SearchQuery, Sensitivity, build_graph,
+    ReadingService, RuntimeStore, SearchQuery, Sensitivity, build_graph, shared_operation_lock,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,6 +42,8 @@ pub struct AppState {
     edits: Arc<HumanEditService>,
     query: Arc<QueryService>,
     feedback: Arc<FeedbackService>,
+    residency: Arc<RawResidencyService>,
+    git_sync: Arc<GitSyncService>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +152,13 @@ pub struct CreateRelationshipProposalRequest {
     pub candidate_relationship_id: String,
     pub reason: Option<String>,
     pub actor: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RawLifecycleApiRequest {
+    pub action: String,
+    pub target_status: Option<String>,
+    pub device_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -289,6 +301,21 @@ pub fn create_router_with_query(
         config.clone(),
         store.clone(),
     ));
+    let storage = ingestion.storage();
+    let authority_operation_lock = shared_operation_lock();
+    let residency = Arc::new(RawResidencyService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+        storage,
+        authority_operation_lock.clone(),
+    ));
+    let git_sync = Arc::new(GitSyncService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+        authority_operation_lock,
+    ));
     let state = AppState {
         config,
         token: token.into(),
@@ -302,12 +329,15 @@ pub fn create_router_with_query(
         edits,
         query: services.query,
         feedback: services.feedback,
+        residency,
+        git_sync,
     };
     let api = Router::new()
         .route("/api/v1/status", get(status))
         .route("/api/v1/raw-inbox/scan", post(scan))
         .route("/api/v1/raws", get(raws))
         .route("/api/v1/raws/{raw_id}", get(raw))
+        .route("/api/v1/raws/{raw_id}/lifecycle", post(raw_lifecycle))
         .route("/api/v1/chunks", get(chunks))
         .route("/api/v1/chunks/{chunk_id}", get(chunk))
         .route("/api/v1/chunk-sets/{chunk_set_id}", get(chunk_set))
@@ -357,6 +387,8 @@ pub fn create_router_with_query(
             get(query_feedback).post(confirm_feedback),
         )
         .route("/api/v1/openapi.json", get(openapi))
+        .route("/api/v1/sync/status", get(sync_status))
+        .route("/api/v1/sync/run", post(run_sync))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_bearer,
@@ -478,10 +510,152 @@ async fn raws(State(state): State<AppState>) -> Response {
 
 async fn raw(State(state): State<AppState>, Path(raw_id): Path<String>) -> Response {
     match state.store.get_raw(&raw_id) {
-        Ok(Some(raw)) => envelope(json!({ "data": raw, "error": Value::Null }), StatusCode::OK),
+        Ok(Some(raw)) => {
+            let residency = state.store.raw_residency(&raw_id).ok().flatten();
+            let mut payload = serde_json::to_value(raw).unwrap_or(Value::Null);
+            if let Some(residency) = residency
+                && let Ok(residency) = serde_json::to_value(residency)
+                && let Some(object) = payload.as_object_mut()
+            {
+                object.insert("residency".to_string(), residency);
+            }
+            envelope(
+                json!({ "data": payload, "error": Value::Null }),
+                StatusCode::OK,
+            )
+        }
         Ok(None) => error_response("RAW_NOT_FOUND", "Raw does not exist", StatusCode::NOT_FOUND),
         Err(error) => error_response(
             "RAW_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn raw_lifecycle(
+    State(state): State<AppState>,
+    Path(raw_id): Path<String>,
+    Json(request): Json<RawLifecycleApiRequest>,
+) -> Response {
+    let service = state.residency.clone();
+    let restore_request = request.action == "restore";
+    let result = tokio::task::spawn_blocking(move || match request.action.as_str() {
+        "set" => {
+            let target =
+                request
+                    .target_status
+                    .as_deref()
+                    .ok_or_else(|| ResidencyError::Invalid {
+                        message: "target_status is required".to_string(),
+                    })?;
+            let target = match target {
+                "active" => RawTargetStatus::Active,
+                "pinned" => RawTargetStatus::Pinned,
+                "archived" => RawTargetStatus::Archived,
+                _ => {
+                    return Err(ResidencyError::Invalid {
+                        message: target.to_string(),
+                    });
+                }
+            };
+            service.set_lifecycle(&raw_id, target)
+        }
+        "restore" => {
+            let target = match request.target_status.as_deref() {
+                Some("active") => RawTargetStatus::Active,
+                Some("pinned") => RawTargetStatus::Pinned,
+                _ => {
+                    return Err(ResidencyError::Invalid {
+                        message: "restore target is invalid".to_string(),
+                    });
+                }
+            };
+            service.request_restore(&raw_id, target)
+        }
+        "cancel_restore" => service.cancel_restore(
+            &raw_id,
+            request
+                .device_id
+                .as_deref()
+                .ok_or_else(|| ResidencyError::Invalid {
+                    message: "device_id is required".to_string(),
+                })?,
+        ),
+        _ => Err(ResidencyError::Invalid {
+            message: request.action,
+        }),
+    })
+    .await
+    .map_err(|error| {
+        ResidencyError::Config(llmcorpus_core::ConfigError::Other(anyhow::anyhow!(
+            error.to_string()
+        )))
+    })
+    .and_then(|result| result);
+    match result {
+        Ok(record) => envelope(
+            json!({ "data": record, "error": Value::Null }),
+            if restore_request {
+                StatusCode::ACCEPTED
+            } else {
+                StatusCode::OK
+            },
+        ),
+        Err(ResidencyError::Noop) => error_response(
+            "raw_lifecycle_noop",
+            "Raw lifecycle transition is a no-op",
+            StatusCode::CONFLICT,
+        ),
+        Err(ResidencyError::RawNotFound { .. }) => {
+            error_response("RAW_NOT_FOUND", "Raw does not exist", StatusCode::NOT_FOUND)
+        }
+        Err(ResidencyError::Busy) => error_response(
+            "raw_lifecycle_busy",
+            "Another lifecycle operation is running",
+            StatusCode::CONFLICT,
+        ),
+        Err(error) => error_response(
+            "raw_lifecycle_invalid",
+            &error.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    }
+}
+
+async fn sync_status(State(state): State<AppState>) -> Response {
+    match state.store.git_sync_status() {
+        Ok(status) => envelope(
+            json!({ "data": status, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "SYNC_STATUS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn run_sync(State(state): State<AppState>) -> Response {
+    let service = state.git_sync.clone();
+    match tokio::task::spawn_blocking(move || service.run_once()).await {
+        Ok(Ok(status)) => envelope(
+            json!({ "data": status, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(Err(SyncError::Busy)) => error_response(
+            "SYNC_BUSY",
+            "Another Git sync operation is running",
+            StatusCode::CONFLICT,
+        ),
+        Ok(Err(error)) => error_response(
+            "SYNC_FAILED",
+            &error.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        Err(error) => error_response(
+            "SYNC_FAILED",
             &error.to_string(),
             StatusCode::INTERNAL_SERVER_ERROR,
         ),

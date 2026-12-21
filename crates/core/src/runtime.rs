@@ -9,11 +9,12 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::device::{ensure_device_identity, validate_device_identity};
 use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 10;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 11;
 
 const AREA_CLASSIFICATION_COLUMNS_SQL: &str = r#"
                     ALTER TABLE sources ADD COLUMN primary_area_id TEXT;
@@ -277,10 +278,47 @@ const DISPUTE_SCHEMA_SQL: &str = r#"
                     );
 "#;
 
+const DEVICE_RESIDENCY_SCHEMA_SQL: &str = r#"
+                    CREATE TABLE IF NOT EXISTS device_identity (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        device_id TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS raw_residency (
+                        raw_id TEXT PRIMARY KEY,
+                        local_resident INTEGER,
+                        local_residency_checked_at TEXT,
+                        remote_available INTEGER,
+                        remote_checked_at TEXT,
+                        restore_requested TEXT,
+                        restore_requested_at TEXT,
+                        device_id TEXT NOT NULL,
+                        sync_state TEXT NOT NULL DEFAULT 'unknown',
+                        last_sync_error TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS raw_residency_state_idx
+                        ON raw_residency(sync_state, restore_requested);
+                    CREATE TABLE IF NOT EXISTS git_sync_status (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        enabled INTEGER NOT NULL,
+                        state TEXT NOT NULL,
+                        local_head TEXT,
+                        remote_head TEXT,
+                        ahead_count INTEGER NOT NULL DEFAULT 0,
+                        behind_count INTEGER NOT NULL DEFAULT 0,
+                        divergent_paths_json TEXT NOT NULL DEFAULT '[]',
+                        backup_branch TEXT,
+                        last_checked_at TEXT,
+                        last_error TEXT,
+                        attempt_count INTEGER NOT NULL DEFAULT 0,
+                        next_retry_at TEXT
+                    );
+"#;
+
 #[derive(Clone)]
 pub struct RuntimeStore {
     pub(crate) runtime_home: PathBuf,
     pub(crate) connection: Arc<Mutex<Connection>>,
+    device_id: String,
 }
 
 impl RuntimeStore {
@@ -364,7 +402,8 @@ impl RuntimeStore {
                     {query_schema}
                     {feedback_schema}
                     {dispute_schema}
-                    PRAGMA user_version = 10;
+                    {device_residency_schema}
+                    PRAGMA user_version = 11;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
@@ -373,6 +412,7 @@ impl RuntimeStore {
                     query_schema = QUERY_SCHEMA_SQL,
                     feedback_schema = FEEDBACK_SCHEMA_SQL,
                     dispute_schema = DISPUTE_SCHEMA_SQL,
+                    device_residency_schema = DEVICE_RESIDENCY_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 1 || found == 2 {
@@ -424,7 +464,8 @@ impl RuntimeStore {
                     {query_schema}
                     {feedback_schema}
                     {dispute_schema}
-                    PRAGMA user_version = 10;
+                    {device_residency_schema}
+                    PRAGMA user_version = 11;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
@@ -433,6 +474,7 @@ impl RuntimeStore {
                     query_schema = QUERY_SCHEMA_SQL,
                     feedback_schema = FEEDBACK_SCHEMA_SQL,
                     dispute_schema = DISPUTE_SCHEMA_SQL,
+                    device_residency_schema = DEVICE_RESIDENCY_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 3 {
@@ -565,6 +607,9 @@ impl RuntimeStore {
                 .execute_batch(DISPUTE_SCHEMA_SQL)
                 .map_err(other_error)?;
             connection
+                .execute_batch(DEVICE_RESIDENCY_SCHEMA_SQL)
+                .map_err(other_error)?;
+            connection
                 .execute(
                     "UPDATE schema_metadata
                      SET application_schema_version = ?1, migration_name = 'add-dispute-projections'
@@ -577,9 +622,11 @@ impl RuntimeStore {
                 .map_err(other_error)?;
         }
 
+        let device_id = ensure_device_identity(runtime_home)?;
         Ok(Self {
             runtime_home: runtime_home.to_path_buf(),
             connection: Arc::new(Mutex::new(connection)),
+            device_id,
         })
     }
 
@@ -608,6 +655,10 @@ impl RuntimeStore {
             index_ready: index_ready && self.schema_version()? == RUNTIME_SCHEMA_VERSION,
         })
     }
+
+    pub fn device_id(&self) -> Result<String, ConfigError> {
+        Ok(self.device_id.clone())
+    }
 }
 
 impl RuntimeStore {
@@ -620,6 +671,202 @@ impl RuntimeStore {
             .map_err(other_error)?;
         Ok(())
     }
+
+    pub fn reset_residency_projections(&self) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .execute_batch("DELETE FROM raw_residency; DELETE FROM git_sync_status;")
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn save_raw_residency(&self, record: &RawResidencyRecord) -> Result<(), ConfigError> {
+        validate_device_identity(&record.device_id)?;
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .execute(
+                "INSERT INTO raw_residency (
+                    raw_id, local_resident, local_residency_checked_at, remote_available,
+                    remote_checked_at, restore_requested, restore_requested_at, device_id,
+                    sync_state, last_sync_error
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                ON CONFLICT(raw_id) DO UPDATE SET
+                    local_resident = excluded.local_resident,
+                    local_residency_checked_at = excluded.local_residency_checked_at,
+                    remote_available = excluded.remote_available,
+                    remote_checked_at = excluded.remote_checked_at,
+                    restore_requested = excluded.restore_requested,
+                    restore_requested_at = excluded.restore_requested_at,
+                    device_id = excluded.device_id,
+                    sync_state = excluded.sync_state,
+                    last_sync_error = excluded.last_sync_error",
+                rusqlite::params![
+                    record.raw_id,
+                    record.local_resident,
+                    record.local_residency_checked_at,
+                    record.remote_available,
+                    record.remote_checked_at,
+                    record.restore_requested,
+                    record.restore_requested_at,
+                    record.device_id,
+                    record.sync_state,
+                    record.last_sync_error,
+                ],
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn raw_residency(&self, raw_id: &str) -> Result<Option<RawResidencyRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .query_row(
+                "SELECT raw_id, local_resident, local_residency_checked_at, remote_available,
+                        remote_checked_at, restore_requested, restore_requested_at, device_id,
+                        sync_state, last_sync_error
+                 FROM raw_residency WHERE raw_id = ?1",
+                [raw_id],
+                residency_from_row,
+            )
+            .optional()
+            .map_err(other_error)
+    }
+
+    pub fn list_raw_residency(&self) -> Result<Vec<RawResidencyRecord>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let mut statement = connection
+            .prepare(
+                "SELECT raw_id, local_resident, local_residency_checked_at, remote_available,
+                        remote_checked_at, restore_requested, restore_requested_at, device_id,
+                        sync_state, last_sync_error
+                 FROM raw_residency ORDER BY raw_id",
+            )
+            .map_err(other_error)?;
+        let records = statement
+            .query_map([], residency_from_row)
+            .map_err(other_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(other_error)?;
+        Ok(records)
+    }
+
+    pub fn save_git_sync_status(&self, status: &GitSyncStatus) -> Result<(), ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        let divergent_paths =
+            serde_json::to_string(&status.divergent_paths).map_err(other_error)?;
+        connection
+            .execute(
+                "INSERT INTO git_sync_status (
+                    id, enabled, state, local_head, remote_head, ahead_count, behind_count,
+                    divergent_paths_json, backup_branch, last_checked_at, last_error,
+                    attempt_count, next_retry_at
+                ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                ON CONFLICT(id) DO UPDATE SET
+                    enabled = excluded.enabled, state = excluded.state,
+                    local_head = excluded.local_head, remote_head = excluded.remote_head,
+                    ahead_count = excluded.ahead_count, behind_count = excluded.behind_count,
+                    divergent_paths_json = excluded.divergent_paths_json,
+                    backup_branch = excluded.backup_branch,
+                    last_checked_at = excluded.last_checked_at,
+                    last_error = excluded.last_error,
+                    attempt_count = excluded.attempt_count,
+                    next_retry_at = excluded.next_retry_at",
+                rusqlite::params![
+                    status.enabled,
+                    status.state,
+                    status.local_head,
+                    status.remote_head,
+                    status.ahead_count,
+                    status.behind_count,
+                    divergent_paths,
+                    status.backup_branch,
+                    status.last_checked_at,
+                    status.last_error,
+                    status.attempt_count,
+                    status.next_retry_at,
+                ],
+            )
+            .map_err(other_error)?;
+        Ok(())
+    }
+
+    pub fn git_sync_status(&self) -> Result<Option<GitSyncStatus>, ConfigError> {
+        let connection = self.connection.lock().map_err(|_| lock_error())?;
+        connection
+            .query_row(
+                "SELECT enabled, state, local_head, remote_head, ahead_count, behind_count,
+                        divergent_paths_json, backup_branch, last_checked_at, last_error,
+                        attempt_count, next_retry_at
+                 FROM git_sync_status WHERE id = 1",
+                [],
+                |row| {
+                    let divergent_paths_json: String = row.get(6)?;
+                    Ok(GitSyncStatus {
+                        enabled: row.get(0)?,
+                        state: row.get(1)?,
+                        local_head: row.get(2)?,
+                        remote_head: row.get(3)?,
+                        ahead_count: row.get(4)?,
+                        behind_count: row.get(5)?,
+                        divergent_paths: serde_json::from_str(&divergent_paths_json).map_err(
+                            |error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)),
+                        )?,
+                        backup_branch: row.get(7)?,
+                        last_checked_at: row.get(8)?,
+                        last_error: row.get(9)?,
+                        attempt_count: row.get(10)?,
+                        next_retry_at: row.get(11)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(other_error)
+    }
+}
+
+fn residency_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawResidencyRecord> {
+    Ok(RawResidencyRecord {
+        raw_id: row.get(0)?,
+        local_resident: row.get(1)?,
+        local_residency_checked_at: row.get(2)?,
+        remote_available: row.get(3)?,
+        remote_checked_at: row.get(4)?,
+        restore_requested: row.get(5)?,
+        restore_requested_at: row.get(6)?,
+        device_id: row.get(7)?,
+        sync_state: row.get(8)?,
+        last_sync_error: row.get(9)?,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RawResidencyRecord {
+    pub raw_id: String,
+    pub local_resident: Option<bool>,
+    pub local_residency_checked_at: Option<String>,
+    pub remote_available: Option<bool>,
+    pub remote_checked_at: Option<String>,
+    pub restore_requested: Option<String>,
+    pub restore_requested_at: Option<String>,
+    pub device_id: String,
+    pub sync_state: String,
+    pub last_sync_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct GitSyncStatus {
+    pub enabled: bool,
+    pub state: String,
+    pub local_head: Option<String>,
+    pub remote_head: Option<String>,
+    pub ahead_count: u64,
+    pub behind_count: u64,
+    pub divergent_paths: Vec<String>,
+    pub backup_branch: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub last_error: Option<String>,
+    pub attempt_count: u64,
+    pub next_retry_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

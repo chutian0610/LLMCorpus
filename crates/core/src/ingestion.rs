@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -110,8 +111,7 @@ impl RawIngestionService {
             let yaml = tokio::fs::read_to_string(&path)
                 .await
                 .map_err(crate::repo::other_error)?;
-            let manifest: RawManifest =
-                serde_yaml::from_str(&yaml).map_err(crate::repo::other_error)?;
+            let manifest = parse_raw_manifest(&yaml)?;
             if let Some(existing) = self.store.find_raw_by_hash(&manifest.content_sha256)?
                 && existing.raw_id != manifest.raw_id
             {
@@ -292,6 +292,7 @@ impl RawIngestionService {
             lifecycle: RawManifestLifecycle {
                 status: "active".to_string(),
                 archived_at: None,
+                restore_requests: BTreeMap::new(),
             },
             storage: RawManifestStorage {
                 backend: "webdav".to_string(),
@@ -430,42 +431,106 @@ impl RawIngestionService {
             task_count: self.store.list_tasks()?.len(),
         })
     }
+
+    pub fn storage(&self) -> Arc<dyn RawBlobStorage> {
+        self.storage.clone()
+    }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct RawManifest {
-    api_version: u32,
-    raw_id: String,
-    kind: String,
-    media_type: String,
-    original_filename: String,
-    origin: RawOrigin,
-    content_sha256: String,
-    size_bytes: u64,
-    captured_at: String,
-    lifecycle: RawManifestLifecycle,
-    storage: RawManifestStorage,
-    deduplication: RawManifestDeduplication,
-    source_id: Option<String>,
+pub const RAW_LIFECYCLE_STATUSES: [&str; 3] = ["active", "pinned", "archived"];
+pub const RAW_RESTORE_TARGETS: [&str; 2] = ["active", "pinned"];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawManifest {
+    pub api_version: u32,
+    pub raw_id: String,
+    pub kind: String,
+    pub media_type: String,
+    pub original_filename: String,
+    pub origin: RawOrigin,
+    pub content_sha256: String,
+    pub size_bytes: u64,
+    pub captured_at: String,
+    pub lifecycle: RawManifestLifecycle,
+    pub storage: RawManifestStorage,
+    pub deduplication: RawManifestDeduplication,
+    pub source_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct RawManifestLifecycle {
-    status: String,
-    archived_at: Option<String>,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawManifestLifecycle {
+    pub status: String,
+    pub archived_at: Option<String>,
+    #[serde(default)]
+    pub restore_requests: BTreeMap<String, RawRestoreRequest>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct RawManifestStorage {
-    backend: String,
-    key: String,
-    upload_state: String,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawRestoreRequest {
+    pub target_status: String,
+    pub requested_at: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct RawManifestDeduplication {
-    canonical_sha256: String,
-    duplicate_of_raw_id: Option<String>,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawManifestStorage {
+    pub backend: String,
+    pub key: String,
+    pub upload_state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RawManifestDeduplication {
+    pub canonical_sha256: String,
+    pub duplicate_of_raw_id: Option<String>,
+}
+
+pub fn parse_raw_manifest(content: &str) -> Result<RawManifest, ConfigError> {
+    let manifest: RawManifest = serde_yaml::from_str(content).map_err(crate::repo::other_error)?;
+    StableId::parse(&manifest.raw_id, "raw_")?;
+    DateTime::parse_from_rfc3339(&manifest.captured_at)
+        .map_err(|_| crate::repo::other_error("Raw captured_at must be an RFC 3339 timestamp"))?;
+    if !RAW_LIFECYCLE_STATUSES.contains(&manifest.lifecycle.status.as_str()) {
+        return Err(crate::repo::other_error(format!(
+            "Raw lifecycle status {} is outside the controlled vocabulary",
+            manifest.lifecycle.status
+        )));
+    }
+    if manifest.lifecycle.status == "archived" {
+        let archived_at = manifest.lifecycle.archived_at.as_deref().ok_or_else(|| {
+            crate::repo::other_error("archived Raw manifest requires archived_at")
+        })?;
+        DateTime::parse_from_rfc3339(archived_at)
+            .map_err(|_| crate::repo::other_error("Raw archived_at must be RFC 3339"))?;
+    } else if manifest.lifecycle.archived_at.is_some() {
+        return Err(crate::repo::other_error(
+            "only an archived Raw manifest may set archived_at",
+        ));
+    } else if !manifest.lifecycle.restore_requests.is_empty() {
+        return Err(crate::repo::other_error(
+            "only an archived Raw manifest may contain restore requests",
+        ));
+    }
+    for (device_id, request) in &manifest.lifecycle.restore_requests {
+        crate::device::validate_device_identity(device_id)?;
+        if !RAW_RESTORE_TARGETS.contains(&request.target_status.as_str()) {
+            return Err(crate::repo::other_error(format!(
+                "Raw restore target {} is outside the controlled vocabulary",
+                request.target_status
+            )));
+        }
+        DateTime::parse_from_rfc3339(&request.requested_at).map_err(|_| {
+            crate::repo::other_error("restore requested_at must be an RFC 3339 timestamp")
+        })?;
+    }
+    Ok(manifest)
+}
+
+pub fn render_raw_manifest(manifest: &RawManifest) -> Result<String, ConfigError> {
+    let mut rendered = manifest.clone();
+    if rendered.lifecycle.status != "archived" {
+        rendered.lifecycle.restore_requests.clear();
+    }
+    serde_yaml::to_string(&rendered).map_err(crate::repo::other_error)
 }
 
 pub(crate) fn retry_due(task: &TaskRecord, config: &Config) -> bool {
@@ -493,7 +558,7 @@ pub fn hash_bytes(content: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-fn commit_raw_manifest(
+pub(crate) fn commit_raw_manifest(
     repository: &Path,
     manifest_path: &Path,
     config: &Config,
