@@ -17,7 +17,7 @@ use llmcorpus_core::{
     DisputeResolutionRequest, ExtractionService, FeedbackService, GraphRequest, HumanEditService,
     KnowledgeIndex, OpenAiCompatibleModelClient, OpenAiCompatibleQueryModelClient, ProposalError,
     ProposalKind, ProposalService, ProposalStatus, QueryRequest, QueryService, RawIngestionService,
-    ReadingService, RuntimeStore, SearchQuery, Sensitivity, build_graph,
+    ReadingService, RuntimeStore, SearchQuery, Sensitivity, build_graph, shared_operation_lock,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -302,18 +302,19 @@ pub fn create_router_with_query(
         store.clone(),
     ));
     let storage = ingestion.storage();
+    let authority_operation_lock = shared_operation_lock();
     let residency = Arc::new(RawResidencyService::new(
         repository.clone(),
         config.clone(),
         store.clone(),
         storage,
-        Arc::new(std::sync::Mutex::new(())),
+        authority_operation_lock.clone(),
     ));
     let git_sync = Arc::new(GitSyncService::new(
         repository.clone(),
         config.clone(),
         store.clone(),
-        Arc::new(std::sync::Mutex::new(())),
+        authority_operation_lock,
     ));
     let state = AppState {
         config,

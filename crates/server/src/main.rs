@@ -8,9 +8,9 @@ use std::{
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use llmcorpus_core::{
-    Config, DaemonLock, DisabledStorage, ExtractionService, HumanEditService, KnowledgeIndex,
-    OpenAiCompatibleModelClient, RawBlobStorage, RawIngestionService, RuntimeStore, WebDavStorage,
-    initialize_repository,
+    Config, DaemonLock, DisabledStorage, ExtractionService, GitSyncService, HumanEditService,
+    KnowledgeIndex, OpenAiCompatibleModelClient, RawBlobStorage, RawIngestionService, RuntimeStore,
+    WebDavStorage, initialize_repository, retry_due, shared_operation_lock,
 };
 use serde_json::json;
 use url::Url;
@@ -312,6 +312,32 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                             }
                         }
                         Err(error) => tracing::warn!("Direct edit observation failed: {error}"),
+                    }
+                }
+            });
+            let git_sync_interval = Duration::from_secs(config.git_sync.interval_seconds.max(1));
+            let background_git_sync = GitSyncService::new(
+                repository_path.clone(),
+                config.clone(),
+                store.clone(),
+                shared_operation_lock(),
+            );
+            let git_sync_store = store.clone();
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(git_sync_interval);
+                loop {
+                    interval.tick().await;
+                    let Ok(Some(status)) = git_sync_store.git_sync_status() else {
+                        continue;
+                    };
+                    if !status.enabled || !retry_due(&status) {
+                        continue;
+                    }
+                    let service = background_git_sync.clone();
+                    if let Err(error) =
+                        tokio::task::spawn_blocking(move || service.run_once()).await
+                    {
+                        tracing::warn!("Git synchronization failed: {error}");
                     }
                 }
             });

@@ -61,7 +61,7 @@ pub use feedback::{
     ConfirmFeedbackRequest, FEEDBACK_PROMPT_SCHEMA_VERSION, FEEDBACK_PROMPT_TEMPLATE,
     FEEDBACK_PROMPT_TEMPLATE_ID, FeedbackAction, FeedbackConfirmation, FeedbackService,
 };
-pub use git_sync::{GitSyncService, SyncError};
+pub use git_sync::{GitSyncService, SyncError, retry_due, shared_operation_lock};
 pub use ids::StableId;
 pub use ingestion::{
     RAW_LIFECYCLE_STATUSES, RAW_RESTORE_TARGETS, RawIngestionReport, RawIngestionService,

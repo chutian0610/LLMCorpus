@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use llmcorpus_core::{Config, GitSyncService, RuntimeStore, initialize_repository};
 use tempfile::TempDir;
@@ -92,7 +92,9 @@ fn enable_sync(fixture: &Fixture) -> Config {
     let generated = std::fs::read_to_string(&path).unwrap();
     std::fs::write(
         &path,
-        generated.replace("[git_sync]\nenabled = false", "[git_sync]\nenabled = true"),
+        generated
+            .replace("[git_sync]\nenabled = false", "[git_sync]\nenabled = true")
+            .replace("max_attempts = 5", "max_attempts = 1"),
     )
     .unwrap();
     commit_file(
@@ -245,4 +247,33 @@ fn dirty_worktree_refuses_to_advance() {
     assert_eq!(status.state, "dirty_worktree");
 }
 
-use std::sync::Arc;
+#[test]
+fn unreachable_remote_reaches_dead_letter_with_observed_error() {
+    let fixture = fixture();
+    let config = enable_sync(&fixture);
+    let missing_remote = fixture._workspace.path().join("missing.git");
+    git(
+        &fixture.repository,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            &missing_remote.to_string_lossy(),
+        ],
+    );
+    let service = GitSyncService::new(
+        fixture.repository.clone(),
+        config,
+        fixture.store.clone(),
+        Arc::new(std::sync::Mutex::new(())),
+    );
+    let status = service.run_once().unwrap();
+    assert_eq!(status.state, "dead_letter");
+    assert_eq!(status.attempt_count, 1);
+    assert!(status.last_error.is_some());
+    assert_eq!(status.next_retry_at, None);
+    assert_eq!(
+        fixture.store.git_sync_status().unwrap().unwrap().state,
+        "dead_letter"
+    );
+}

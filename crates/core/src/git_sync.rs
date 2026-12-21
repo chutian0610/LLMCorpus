@@ -1,7 +1,7 @@
 use std::{
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use chrono::{DateTime, Utc};
@@ -28,6 +28,12 @@ pub struct GitSyncService {
     config: Config,
     store: RuntimeStore,
     operation_lock: Arc<Mutex<()>>,
+}
+
+static SHARED_OPERATION_LOCK: LazyLock<Arc<Mutex<()>>> = LazyLock::new(|| Arc::new(Mutex::new(())));
+
+pub fn shared_operation_lock() -> Arc<Mutex<()>> {
+    SHARED_OPERATION_LOCK.clone()
 }
 
 struct SyncObservation {
@@ -64,7 +70,10 @@ impl GitSyncService {
         let observation = if !self.config.git_sync.enabled {
             self.disabled()
         } else {
-            self.observe()?
+            match self.observe() {
+                Ok(observation) => observation,
+                Err(error) => self.failure(&error.to_string()),
+            }
         };
         Ok(self.save(observation)?)
     }
@@ -187,13 +196,58 @@ impl GitSyncService {
         }
     }
 
+    fn failure(&self, error: &str) -> SyncObservation {
+        let previous = self.store.git_sync_status().ok().flatten();
+        let previous_attempt_count = previous.as_ref().map_or(0, |status| status.attempt_count);
+        let attempt_count = previous_attempt_count.saturating_add(1);
+        let dead_letter = attempt_count >= u64::from(self.config.tasks.max_attempts);
+        let state = if dead_letter { "dead_letter" } else { "error" };
+        SyncObservation {
+            state,
+            local_head: previous
+                .as_ref()
+                .and_then(|status| status.local_head.clone()),
+            remote_head: previous
+                .as_ref()
+                .and_then(|status| status.remote_head.clone()),
+            ahead_count: previous.as_ref().map_or(0, |status| status.ahead_count),
+            behind_count: previous.as_ref().map_or(0, |status| status.behind_count),
+            divergent_paths: previous
+                .as_ref()
+                .map(|status| status.divergent_paths.clone())
+                .unwrap_or_default(),
+            backup_branch: previous
+                .as_ref()
+                .and_then(|status| status.backup_branch.clone()),
+            error: Some(error.to_string()),
+        }
+    }
+
+    fn retry_at(&self, attempt_count: u64) -> String {
+        let exponent = attempt_count.saturating_sub(1);
+        let backoff_seconds = self
+            .config
+            .tasks
+            .backoff_base_seconds
+            .saturating_pow(u32::try_from(exponent).unwrap_or(u32::MAX))
+            .min(self.config.tasks.backoff_max_seconds);
+        (Utc::now() + chrono::Duration::seconds(i64::try_from(backoff_seconds).unwrap_or(i64::MAX)))
+            .to_rfc3339()
+    }
+
     fn save(&self, observation: SyncObservation) -> Result<GitSyncStatus, ConfigError> {
         let previous = self.store.git_sync_status()?;
-        let attempt_count = previous.as_ref().map_or(0, |status| status.attempt_count);
-        let next_retry_at = observation
-            .error
-            .as_ref()
-            .map(|_| (Utc::now() + chrono::Duration::seconds(60)).to_rfc3339());
+        let retrying = observation.error.is_some();
+        let attempt_count = if retrying {
+            previous.as_ref().map_or(0, |status| status.attempt_count) + 1
+        } else {
+            0
+        };
+        let next_retry_at = if observation.state == "error" {
+            Some(self.retry_at(attempt_count))
+        } else {
+            None
+        };
         let status = GitSyncStatus {
             enabled: self.config.git_sync.enabled,
             state: observation.state.to_string(),
