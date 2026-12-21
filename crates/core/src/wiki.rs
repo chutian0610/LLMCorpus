@@ -92,6 +92,12 @@ impl WikiPageDocument {
             .find(|assertion| assertion.assertion_id == assertion_id)
     }
 
+    pub fn find_assertion_mut(&mut self, assertion_id: &str) -> Option<&mut AssertionBlock> {
+        self.assertions
+            .iter_mut()
+            .find(|assertion| assertion.assertion_id == assertion_id)
+    }
+
     pub fn contains_text(&self, text: &str) -> bool {
         let normalized = normalize(text);
         self.assertions

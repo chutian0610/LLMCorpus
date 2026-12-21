@@ -454,6 +454,34 @@ type AreaCatalog = {
   candidate_topics: CandidateTopicSummary[];
 };
 
+type DisputeAssertion = {
+  assertion_id: string;
+  page_id: string;
+  label: string;
+  text: string;
+  status: string;
+  citations: CitationAnchor[];
+};
+
+type Dispute = {
+  dispute_id: string;
+  title: string;
+  status: string;
+  sensitivity: string;
+  side_a: DisputeAssertion;
+  side_b: DisputeAssertion;
+  resolution: string | null;
+  selected_assertion_id: string | null;
+  conflict: string;
+  evidence: string;
+  temporal_scope: string;
+  resolution_note: string;
+  history: string[];
+  file_path: string;
+  created_at: string;
+  updated_at: string;
+};
+
 type ApiEnvelope<T> = {
   data: T | null;
   error: { code: string; message: string } | null;
@@ -598,6 +626,20 @@ export default function App() {
   const [assignmentObjectId, setAssignmentObjectId] = useState("");
   const [assignmentAreaId, setAssignmentAreaId] = useState("");
   const [assignmentTopics, setAssignmentTopics] = useState("");
+  const [disputeStatus, setDisputeStatus] = useState("");
+  const [disputeTitle, setDisputeTitle] = useState("");
+  const [disputeSideA, setDisputeSideA] = useState("");
+  const [disputeSideB, setDisputeSideB] = useState("");
+  const [disputeTemporalScope, setDisputeTemporalScope] = useState("");
+  const [disputeChunkSetId, setDisputeChunkSetId] = useState("");
+  const [disputeChunkId, setDisputeChunkId] = useState("");
+  const [disputeChunkSha256, setDisputeChunkSha256] = useState("");
+  const [resolutionDisputeId, setResolutionDisputeId] = useState("");
+  const [resolutionOutcome, setResolutionOutcome] = useState("for");
+  const [resolutionSelectedAssertion, setResolutionSelectedAssertion] =
+    useState("");
+  const [synthesisPageId, setSynthesisPageId] = useState("");
+  const [synthesisText, setSynthesisText] = useState("");
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
@@ -734,6 +776,19 @@ export default function App() {
     queryKey: ["areas", submittedToken],
     retry: false,
   });
+  const disputesQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<Dispute[]> => {
+      const suffix = disputeStatus ? `?status=${encodeURIComponent(disputeStatus)}` : "";
+      const payload = await fetchEnvelope<Dispute[]>(
+        `/api/v1/disputes${suffix}`,
+        submittedToken,
+      );
+      return Array.isArray(payload.data) ? payload.data : [];
+    },
+    queryKey: ["disputes", submittedToken, disputeStatus],
+    retry: false,
+  });
   const graphQuery = useQuery({
     enabled: submittedToken.length > 0 && submittedGraphRoot.length > 0,
     queryFn: async (): Promise<GraphView | null> => {
@@ -764,6 +819,7 @@ export default function App() {
     await queryClient.invalidateQueries({ queryKey: ["assertions"] });
     await queryClient.invalidateQueries({ queryKey: ["sources"] });
     await queryClient.invalidateQueries({ queryKey: ["areas"] });
+    await queryClient.invalidateQueries({ queryKey: ["disputes"] });
   };
   const queryMutation = useMutation({
     mutationFn: async (): Promise<QueryRun> => {
@@ -907,6 +963,18 @@ export default function App() {
     },
     onSuccess: refreshKnowledge,
   });
+  const createDisputeProposalMutation = useMutation({
+    mutationFn: async (request: Record<string, unknown>) => {
+      const payload = await fetchEnvelope<Proposal>(
+        "/api/v1/proposals",
+        submittedToken,
+        "POST",
+        request,
+      );
+      return payload.data as Proposal;
+    },
+    onSuccess: refreshKnowledge,
+  });
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -917,6 +985,14 @@ export default function App() {
     event.preventDefault();
     setSubmittedSearch(searchTerm);
     setSelectedObject(null);
+  }
+
+  function disputeCitation() {
+    return {
+      chunk_set_id: disputeChunkSetId.trim(),
+      chunk_id: disputeChunkId.trim(),
+      content_sha256: disputeChunkSha256.trim(),
+    };
   }
 
   return (
@@ -1147,6 +1223,238 @@ export default function App() {
         ) : null}
         {createAreaProposalMutation.isError ? (
           <pre role="alert">{String(createAreaProposalMutation.error)}</pre>
+        ) : null}
+      </section>
+      <section>
+        <h2>Disputes</h2>
+        <label htmlFor="dispute-status">Dispute status</label>
+        <select
+          id="dispute-status"
+          onChange={(event) => setDisputeStatus(event.target.value)}
+          value={disputeStatus}
+        >
+          <option value="">All statuses</option>
+          <option value="open">Open</option>
+          <option value="resolving">Resolving</option>
+          <option value="resolved">Resolved</option>
+          <option value="obsolete">Obsolete</option>
+        </select>
+        {disputesQuery.isError ? (
+          <pre role="alert">{String(disputesQuery.error)}</pre>
+        ) : null}
+        {(disputesQuery.data ?? []).length === 0 ? (
+          <p>No Dispute Pages</p>
+        ) : null}
+        {(disputesQuery.data ?? []).map((dispute) => (
+          <article key={dispute.dispute_id}>
+            <h3>{dispute.title}</h3>
+            <span>{dispute.dispute_id}</span>
+            <span>{`Status ${dispute.status}`}</span>
+            <span>{`Resolution ${dispute.resolution ?? "none"}`}</span>
+            <span>{`Selected ${dispute.selected_assertion_id ?? "none"}`}</span>
+            <span>{`Temporal ${dispute.temporal_scope}`}</span>
+            <span>{`File ${dispute.file_path}`}</span>
+            <h4>Side A</h4>
+            <div>
+              <span>{dispute.side_a.assertion_id}</span>
+              <span>{`Lifecycle ${dispute.side_a.status}`}</span>
+              <p>{dispute.side_a.text}</p>
+            </div>
+            <h4>Side B</h4>
+            <div>
+              <span>{dispute.side_b.assertion_id}</span>
+              <span>{`Lifecycle ${dispute.side_b.status}`}</span>
+              <p>{dispute.side_b.text}</p>
+            </div>
+            <h4>Conflict evidence</h4>
+            <pre>{dispute.conflict}</pre>
+            <pre>{dispute.evidence}</pre>
+            <h4>History</h4>
+            <ul>
+              {dispute.history.map((entry) => (
+                <li key={entry}>{entry}</li>
+              ))}
+            </ul>
+            <button
+              onClick={() => {
+                setResolutionDisputeId(dispute.dispute_id);
+                setResolutionSelectedAssertion(dispute.side_a.assertion_id);
+              }}
+              type="button"
+            >
+              Resolve this dispute
+            </button>
+          </article>
+        ))}
+        <h3>Create dispute</h3>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            createDisputeProposalMutation.mutate({
+              kind: "dispute_creation",
+              dispute_creation: {
+                title: disputeTitle,
+                side_a_assertion_id: disputeSideA,
+                side_b_assertion_id: disputeSideB,
+                temporal_scope: disputeTemporalScope.trim() || null,
+                citations: [disputeCitation()],
+                reason: "Review the conflicting governed claims.",
+                actor: "local-user",
+              },
+            });
+          }}
+        >
+          <label htmlFor="dispute-title">Dispute title</label>
+          <input
+            id="dispute-title"
+            onChange={(event) => setDisputeTitle(event.target.value)}
+            type="text"
+            value={disputeTitle}
+          />
+          <label htmlFor="dispute-side-a">Side A assertion id</label>
+          <input
+            id="dispute-side-a"
+            onChange={(event) => setDisputeSideA(event.target.value)}
+            type="text"
+            value={disputeSideA}
+          />
+          <label htmlFor="dispute-side-b">Side B assertion id</label>
+          <input
+            id="dispute-side-b"
+            onChange={(event) => setDisputeSideB(event.target.value)}
+            type="text"
+            value={disputeSideB}
+          />
+          <label htmlFor="dispute-temporal">Temporal scope</label>
+          <input
+            id="dispute-temporal"
+            onChange={(event) => setDisputeTemporalScope(event.target.value)}
+            type="text"
+            value={disputeTemporalScope}
+          />
+          <label htmlFor="dispute-chunk-set">Citation chunk set</label>
+          <input
+            id="dispute-chunk-set"
+            onChange={(event) => setDisputeChunkSetId(event.target.value)}
+            type="text"
+            value={disputeChunkSetId}
+          />
+          <label htmlFor="dispute-chunk">Citation chunk</label>
+          <input
+            id="dispute-chunk"
+            onChange={(event) => setDisputeChunkId(event.target.value)}
+            type="text"
+            value={disputeChunkId}
+          />
+          <label htmlFor="dispute-sha">Citation SHA-256</label>
+          <input
+            id="dispute-sha"
+            onChange={(event) => setDisputeChunkSha256(event.target.value)}
+            type="text"
+            value={disputeChunkSha256}
+          />
+          <button
+            disabled={
+              disputeTitle.trim().length === 0 ||
+              disputeSideA.trim().length === 0 ||
+              disputeSideB.trim().length === 0 ||
+              disputeChunkSetId.trim().length === 0 ||
+              disputeChunkId.trim().length === 0 ||
+              disputeChunkSha256.trim().length === 0 ||
+              disputeSideA.trim() === disputeSideB.trim()
+            }
+            type="submit"
+          >
+            Propose dispute
+          </button>
+        </form>
+        <h3>Resolve dispute</h3>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const outcome =
+              resolutionOutcome === "resolving" ? null : resolutionOutcome;
+            const synthesis =
+              outcome === "synthesis"
+                ? {
+                    target_page_id: synthesisPageId.trim(),
+                    text: synthesisText,
+                    citations: [disputeCitation()],
+                  }
+                : null;
+            createDisputeProposalMutation.mutate({
+              kind: "dispute_resolution",
+              dispute_resolution: {
+                dispute_id: resolutionDisputeId,
+                target_status: outcome === null ? "resolving" : "resolved",
+                outcome,
+                selected_assertion_id:
+                  outcome === "for" || outcome === "against"
+                    ? resolutionSelectedAssertion
+                    : null,
+                temporal_scope: null,
+                synthesis,
+                reason: "Record the reviewed dispute resolution.",
+                actor: "local-user",
+              },
+            });
+          }}
+        >
+          <label htmlFor="resolution-dispute">Dispute id</label>
+          <input
+            id="resolution-dispute"
+            onChange={(event) => setResolutionDisputeId(event.target.value)}
+            type="text"
+            value={resolutionDisputeId}
+          />
+          <label htmlFor="resolution-outcome">Resolution</label>
+          <select
+            id="resolution-outcome"
+            onChange={(event) => setResolutionOutcome(event.target.value)}
+            value={resolutionOutcome}
+          >
+            <option value="resolving">Start resolving</option>
+            <option value="for">Resolved for selected side</option>
+            <option value="against">Resolved against selected side</option>
+            <option value="synthesis">Synthesis</option>
+            <option value="temporal">Both remain active</option>
+            <option value="obsolete">Obsolete</option>
+          </select>
+          <label htmlFor="resolution-selected">Selected assertion id</label>
+          <input
+            id="resolution-selected"
+            onChange={(event) => setResolutionSelectedAssertion(event.target.value)}
+            type="text"
+            value={resolutionSelectedAssertion}
+          />
+          <label htmlFor="synthesis-page">Synthesis target page id</label>
+          <input
+            id="synthesis-page"
+            onChange={(event) => setSynthesisPageId(event.target.value)}
+            type="text"
+            value={synthesisPageId}
+          />
+          <label htmlFor="synthesis-text">Synthesis text</label>
+          <input
+            id="synthesis-text"
+            onChange={(event) => setSynthesisText(event.target.value)}
+            type="text"
+            value={synthesisText}
+          />
+          <button disabled={resolutionDisputeId.trim().length === 0} type="submit">
+            Propose resolution
+          </button>
+        </form>
+        {createDisputeProposalMutation.isPending ? (
+          <p>Drafting dispute proposal…</p>
+        ) : null}
+        {createDisputeProposalMutation.data ? (
+          <span>
+            {`Dispute proposal ${createDisputeProposalMutation.data.proposal_id}`}
+          </span>
+        ) : null}
+        {createDisputeProposalMutation.isError ? (
+          <pre role="alert">{String(createDisputeProposalMutation.error)}</pre>
         ) : null}
       </section>
       <section>
@@ -1727,6 +2035,8 @@ export default function App() {
           </option>
           <option value="candidate_area_promotion">Candidate area promotion</option>
           <option value="area_assignment">Area assignment</option>
+          <option value="dispute_creation">Dispute creation</option>
+          <option value="dispute_resolution">Dispute resolution</option>
           <option value="human_edit">Human edit</option>
           <option value="feedback_candidate">Feedback candidate</option>
           <option value="lifecycle_change">Lifecycle change</option>

@@ -16,6 +16,10 @@ use crate::{
     },
     chunks::CitationReference,
     config::{Config, Sensitivity},
+    disputes::{
+        DISPUTE_ID_PREFIX, DISPUTE_STATUSES, DisputePageDocument, dispute_page_path,
+        list_dispute_documents, render_dispute_page,
+    },
     extraction::{
         CandidateAreaHint, CandidateAssertion, CandidateRelationship, SourceManifest,
         parse_source_manifest, render_source_page,
@@ -54,6 +58,8 @@ pub enum ProposalKind {
     HumanEdit,
     FeedbackCandidate,
     LifecycleChange,
+    DisputeCreation,
+    DisputeResolution,
 }
 
 impl ProposalKind {
@@ -66,6 +72,8 @@ impl ProposalKind {
             ProposalKind::HumanEdit => "human_edit",
             ProposalKind::FeedbackCandidate => "feedback_candidate",
             ProposalKind::LifecycleChange => "lifecycle_change",
+            ProposalKind::DisputeCreation => "dispute_creation",
+            ProposalKind::DisputeResolution => "dispute_resolution",
         }
     }
 
@@ -80,6 +88,8 @@ impl ProposalKind {
             "human_edit" => Some(ProposalKind::HumanEdit),
             "feedback_candidate" => Some(ProposalKind::FeedbackCandidate),
             "lifecycle_change" => Some(ProposalKind::LifecycleChange),
+            "dispute_creation" => Some(ProposalKind::DisputeCreation),
+            "dispute_resolution" => Some(ProposalKind::DisputeResolution),
             _ => None,
         }
     }
@@ -237,6 +247,22 @@ pub struct ProposalFrontmatter {
     pub approver: Option<String>,
     pub applied_commit_subject: Option<String>,
     pub application: Option<ProposalApplication>,
+    #[serde(default)]
+    pub dispute_target_status: Option<String>,
+    #[serde(default)]
+    pub dispute_outcome: Option<String>,
+    #[serde(default)]
+    pub dispute_synthesis: Option<DisputeSynthesisAssertion>,
+    #[serde(default)]
+    pub dispute_side_a_assertion_id: Option<String>,
+    #[serde(default)]
+    pub dispute_side_b_assertion_id: Option<String>,
+    #[serde(default)]
+    pub dispute_citations: Vec<CitationReference>,
+    #[serde(default)]
+    pub dispute_selected_assertion_id: Option<String>,
+    #[serde(default)]
+    pub dispute_temporal_scope: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -353,6 +379,81 @@ pub struct AreaAssignmentRequest {
     pub actor: String,
 }
 
+/// One reviewed dispute between two existing canonical Assertions.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DisputeCreationRequest {
+    pub title: String,
+    pub side_a_assertion_id: String,
+    pub side_b_assertion_id: String,
+    pub temporal_scope: Option<String>,
+    pub citations: Vec<CitationReference>,
+    pub reason: Option<String>,
+    pub actor: String,
+}
+
+/// The controlled result of an Assertion dispute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisputeResolutionOutcome {
+    For,
+    Against,
+    Synthesis,
+    Temporal,
+    Obsolete,
+}
+
+impl DisputeResolutionOutcome {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::For => "resolved_for",
+            Self::Against => "resolved_against",
+            Self::Synthesis => "resolved_synthesis",
+            Self::Temporal => "resolved_temporal",
+            Self::Obsolete => "resolved_obsolete",
+        }
+    }
+}
+
+/// The next controlled lifecycle state requested by a dispute resolution proposal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisputeTargetStatus {
+    Resolving,
+    Resolved,
+    Obsolete,
+}
+
+impl DisputeTargetStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Resolving => "resolving",
+            Self::Resolved => "resolved",
+            Self::Obsolete => "obsolete",
+        }
+    }
+}
+
+/// A new canonical Assertion created by a synthesis resolution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisputeSynthesisAssertion {
+    pub target_page_id: String,
+    pub text: String,
+    pub citations: Vec<CitationReference>,
+}
+
+/// One reviewed lifecycle transition or resolution of a Dispute.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DisputeResolutionRequest {
+    pub dispute_id: String,
+    pub target_status: DisputeTargetStatus,
+    pub outcome: Option<DisputeResolutionOutcome>,
+    pub selected_assertion_id: Option<String>,
+    pub temporal_scope: Option<String>,
+    pub synthesis: Option<DisputeSynthesisAssertion>,
+    pub reason: Option<String>,
+    pub actor: String,
+}
+
 #[derive(Debug, Error)]
 pub enum ProposalError {
     #[error("proposal {proposal_id} does not exist")]
@@ -369,6 +470,8 @@ pub enum ProposalError {
         candidate_area_id: String,
         reason: String,
     },
+    #[error("dispute {dispute_id} cannot be changed: {reason}")]
+    Dispute { dispute_id: String, reason: String },
     #[error("proposal {proposal_id} cannot be approved: {reason}")]
     Invalid {
         proposal_id: String,
@@ -389,6 +492,7 @@ impl ProposalError {
                 .collect(),
             ProposalError::CandidateRelationship { reason, .. } => vec![reason.clone()],
             ProposalError::CandidateArea { reason, .. } => vec![reason.clone()],
+            ProposalError::Dispute { reason, .. } => vec![reason.clone()],
             _ => Vec::new(),
         }
     }
@@ -618,6 +722,14 @@ impl ProposalService {
             approver: None,
             applied_commit_subject: None,
             application: None,
+            dispute_target_status: None,
+            dispute_outcome: None,
+            dispute_synthesis: None,
+            dispute_side_a_assertion_id: None,
+            dispute_side_b_assertion_id: None,
+            dispute_citations: Vec::new(),
+            dispute_selected_assertion_id: None,
+            dispute_temporal_scope: None,
             created_at: now.clone(),
             updated_at: now.clone(),
         };
@@ -722,6 +834,14 @@ impl ProposalService {
             approver: None,
             applied_commit_subject: None,
             application: None,
+            dispute_target_status: None,
+            dispute_outcome: None,
+            dispute_synthesis: None,
+            dispute_side_a_assertion_id: None,
+            dispute_side_b_assertion_id: None,
+            dispute_citations: Vec::new(),
+            dispute_selected_assertion_id: None,
+            dispute_temporal_scope: None,
             created_at: now.clone(),
             updated_at: now.clone(),
         };
@@ -748,6 +868,304 @@ impl ProposalService {
         record.validation_result = Some("passed".to_string());
         self.store.save_proposal(&record)?;
         self.view_of(&document)
+    }
+
+    /// Drafts one reviewed dispute between two existing canonical Assertions.
+    pub fn create_dispute(
+        &self,
+        request: DisputeCreationRequest,
+    ) -> Result<ProposalView, ProposalError> {
+        let proposal_id = StableId::generate(PROPOSAL_ID_PREFIX)?.as_str().to_string();
+        let now = Utc::now().to_rfc3339();
+        self.validate_dispute_citations(&request.citations)?;
+        let (page_a, assertion_a) = self.existing_active_assertion(&request.side_a_assertion_id)?;
+        let (page_b, assertion_b) = self.existing_active_assertion(&request.side_b_assertion_id)?;
+        if request.side_a_assertion_id == request.side_b_assertion_id {
+            return Err(self.dispute_error("dispute sides must be distinct", "pending"));
+        }
+        self.validate_dispute_pair_is_new(
+            &request.side_a_assertion_id,
+            &request.side_b_assertion_id,
+        )?;
+        let normalized_a = normalize_canonical_text(&assertion_a.text);
+        let normalized_b = normalize_canonical_text(&assertion_b.text);
+        if normalized_a == normalized_b {
+            return Err(
+                self.dispute_error("dispute sides have duplicate canonical text", "pending")
+            );
+        }
+        let canonical_texts = self.canonical_assertion_texts()?;
+        if canonical_texts.contains(&normalized_a)
+            && canonical_texts
+                .iter()
+                .filter(|text| **text == normalized_a)
+                .count()
+                > 1
+        {
+            return Err(self.dispute_error("side A has duplicate canonical ownership", "pending"));
+        }
+        if canonical_texts.contains(&normalized_b)
+            && canonical_texts
+                .iter()
+                .filter(|text| **text == normalized_b)
+                .count()
+                > 1
+        {
+            return Err(self.dispute_error("side B has duplicate canonical ownership", "pending"));
+        }
+
+        let dispute_id = StableId::generate(DISPUTE_ID_PREFIX)?.as_str().to_string();
+        let dispute = DisputePageDocument::new(
+            dispute_id.clone(),
+            request.title,
+            request.side_a_assertion_id.clone(),
+            request.side_b_assertion_id.clone(),
+            request
+                .temporal_scope
+                .clone()
+                .unwrap_or_else(|| "not time-scoped".to_string()),
+            request.citations.clone(),
+            self.config.sensitivity.default,
+            now.clone(),
+        );
+        let dispute_with_conflict = DisputePageDocument {
+            conflict: format!(
+                "- side A: `{}` {}\n- side B: `{}` {}\n",
+                assertion_a.assertion_id,
+                assertion_a.text,
+                assertion_b.assertion_id,
+                assertion_b.text
+            ),
+            evidence: render_citation_evidence(&request.citations),
+            ..dispute
+        };
+        let after_dispute = render_dispute_page(&dispute_with_conflict);
+        let target = ProposalTarget {
+            object_id: dispute_id.clone(),
+            object_title: dispute_with_conflict.frontmatter.title.clone(),
+            object_type: "dispute_page".to_string(),
+            file_path: Some(relative_path(
+                &self.repository,
+                &dispute_page_path(&self.repository, &dispute_id),
+            )),
+            new_object: true,
+            before_sha256: None,
+            source_id: None,
+            candidate_status_before: None,
+            assertion_id: None,
+        };
+        let affected_ids = vec![
+            dispute_id.clone(),
+            request.side_a_assertion_id.clone(),
+            request.side_b_assertion_id.clone(),
+        ];
+        let mut after_page = page_a.clone();
+        set_assertion_status(
+            &mut after_page,
+            &request.side_a_assertion_id,
+            "disputed",
+            &now,
+        );
+        let mut after_wiki_updates =
+            vec![(after_page.frontmatter.page_id.clone(), after_page.clone())];
+        if page_b.frontmatter.page_id == page_a.frontmatter.page_id {
+            set_assertion_status(
+                &mut after_page,
+                &request.side_b_assertion_id,
+                "disputed",
+                &now,
+            );
+            after_wiki_updates[0] = (after_page.frontmatter.page_id.clone(), after_page);
+        } else {
+            let mut after_page_b = page_b.clone();
+            set_assertion_status(
+                &mut after_page_b,
+                &request.side_b_assertion_id,
+                "disputed",
+                &now,
+            );
+            after_wiki_updates.push((after_page_b.frontmatter.page_id.clone(), after_page_b));
+        }
+        let validation_hash = self.dispute_content_hash(&after_dispute, &after_wiki_updates);
+        let frontmatter = ProposalFrontmatter {
+            proposal_id: proposal_id.clone(),
+            title: format!("Create dispute {dispute_id}"),
+            kind: ProposalKind::DisputeCreation,
+            status: ProposalStatus::Proposed,
+            created_from: "human_review".to_string(),
+            author: request.actor,
+            risk: "medium".to_string(),
+            extraction_id: None,
+            candidate_id: None,
+            source_id: None,
+            target: target.clone(),
+            affected_ids,
+            evidence_chunk_ids: request
+                .citations
+                .iter()
+                .map(|citation| citation.chunk_id.clone())
+                .collect(),
+            sensitivity: self.config.sensitivity.default,
+            base_commit: git::head_commit(&self.repository)?,
+            validation_hash: Some(validation_hash),
+            validation_result: Some("passed".to_string()),
+            check_results: Vec::new(),
+            approver: None,
+            applied_commit_subject: None,
+            application: None,
+            dispute_target_status: None,
+            dispute_outcome: None,
+            dispute_synthesis: None,
+            dispute_side_a_assertion_id: Some(request.side_a_assertion_id.clone()),
+            dispute_side_b_assertion_id: Some(request.side_b_assertion_id.clone()),
+            dispute_citations: request.citations.clone(),
+            dispute_selected_assertion_id: None,
+            dispute_temporal_scope: Some(
+                request
+                    .temporal_scope
+                    .clone()
+                    .unwrap_or_else(|| "not time-scoped".to_string()),
+            ),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let document = ProposalDocument {
+            frontmatter,
+            reason: request.reason.unwrap_or_else(|| {
+                format!(
+                    "Review the conflict between {} and {}.",
+                    request.side_a_assertion_id, request.side_b_assertion_id
+                )
+            }),
+            evidence: render_citation_evidence(&request.citations),
+            before: render_dispute_before(&target, None),
+            after: render_dispute_after(&target, &after_dispute),
+            validation: render_validation("passed", &[], &now),
+            application: render_application_pending(),
+        };
+        self.write_proposal_only(&proposal_id, &document, &now)
+    }
+
+    /// Drafts one reviewed lifecycle transition or resolution for one Dispute.
+    pub fn create_dispute_resolution(
+        &self,
+        request: DisputeResolutionRequest,
+    ) -> Result<ProposalView, ProposalError> {
+        let proposal_id = StableId::generate(PROPOSAL_ID_PREFIX)?.as_str().to_string();
+        let now = Utc::now().to_rfc3339();
+        let current = self.existing_dispute(&request.dispute_id)?;
+        let outcome = if request.target_status == DisputeTargetStatus::Obsolete {
+            Some(DisputeResolutionOutcome::Obsolete)
+        } else {
+            request.outcome
+        };
+        self.validate_dispute_transition(
+            &current,
+            request.target_status,
+            outcome,
+            request.selected_assertion_id.as_deref(),
+        )?;
+        let synthesis_id = outcome
+            .filter(|outcome| *outcome == DisputeResolutionOutcome::Synthesis)
+            .map(|_| StableId::generate(ASSERTION_ID_PREFIX))
+            .transpose()?
+            .map(|id| id.as_str().to_string());
+        let (after_dispute_document, wiki_updates) = self.build_dispute_after(
+            &current,
+            &request,
+            outcome,
+            request.target_status,
+            synthesis_id.as_deref(),
+            &now,
+        )?;
+        let validation_hash =
+            self.dispute_content_hash(&render_dispute_page(&after_dispute_document), &wiki_updates);
+        let target = ProposalTarget {
+            object_id: request.dispute_id.clone(),
+            object_title: current.frontmatter.title.clone(),
+            object_type: "dispute_page".to_string(),
+            file_path: Some(relative_path(
+                &self.repository,
+                &dispute_page_path(&self.repository, &request.dispute_id),
+            )),
+            new_object: false,
+            before_sha256: Some(sha256_hex(render_dispute_page(&current).as_bytes())),
+            source_id: None,
+            candidate_status_before: Some(current.frontmatter.status.clone()),
+            assertion_id: synthesis_id.clone(),
+        };
+        let mut affected_ids = vec![request.dispute_id.clone()];
+        affected_ids.extend([
+            current.frontmatter.side_a_assertion_id.clone(),
+            current.frontmatter.side_b_assertion_id.clone(),
+        ]);
+        if let Some(assertion_id) = &synthesis_id {
+            affected_ids.push(assertion_id.clone());
+        }
+        let frontmatter = ProposalFrontmatter {
+            proposal_id: proposal_id.clone(),
+            title: format!("Resolve dispute {}", request.dispute_id),
+            kind: ProposalKind::DisputeResolution,
+            status: ProposalStatus::Proposed,
+            created_from: "human_review".to_string(),
+            author: request.actor,
+            risk: "medium".to_string(),
+            extraction_id: None,
+            candidate_id: None,
+            source_id: None,
+            target: target.clone(),
+            affected_ids,
+            evidence_chunk_ids: request
+                .synthesis
+                .as_ref()
+                .map(|synthesis| {
+                    synthesis
+                        .citations
+                        .iter()
+                        .map(|citation| citation.chunk_id.clone())
+                        .collect()
+                })
+                .unwrap_or_default(),
+            sensitivity: current.frontmatter.sensitivity,
+            base_commit: git::head_commit(&self.repository)?,
+            validation_hash: Some(validation_hash),
+            validation_result: Some("passed".to_string()),
+            check_results: Vec::new(),
+            approver: None,
+            applied_commit_subject: None,
+            application: None,
+            dispute_target_status: Some(request.target_status.as_str().to_string()),
+            dispute_outcome: outcome.map(|outcome| outcome.as_str().to_string()),
+            dispute_synthesis: request.synthesis.clone(),
+            dispute_side_a_assertion_id: Some(current.frontmatter.side_a_assertion_id.clone()),
+            dispute_side_b_assertion_id: Some(current.frontmatter.side_b_assertion_id.clone()),
+            dispute_citations: current.frontmatter.citations.clone(),
+            dispute_selected_assertion_id: request.selected_assertion_id.clone(),
+            dispute_temporal_scope: Some(
+                request
+                    .temporal_scope
+                    .clone()
+                    .unwrap_or_else(|| current.temporal_scope.clone()),
+            ),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        let after_dispute = render_dispute_page(&after_dispute_document);
+        let document = ProposalDocument {
+            frontmatter,
+            reason: request
+                .reason
+                .unwrap_or_else(|| format!("Review dispute {}.", request.dispute_id)),
+            evidence: match &request.synthesis {
+                Some(synthesis) => render_citation_evidence(&synthesis.citations),
+                None => "- dispute citations: preserved".to_string(),
+            },
+            before: render_dispute_before(&target, Some(&render_dispute_page(&current))),
+            after: render_dispute_after(&target, &after_dispute),
+            validation: render_validation("passed", &[], &now),
+            application: render_application_pending(),
+        };
+        self.write_proposal_only(&proposal_id, &document, &now)
     }
 
     /// Lists the open Human Edit Proposals that target the given file.
@@ -832,6 +1250,14 @@ impl ProposalService {
             approver: None,
             applied_commit_subject: None,
             application: None,
+            dispute_target_status: None,
+            dispute_outcome: None,
+            dispute_synthesis: None,
+            dispute_side_a_assertion_id: None,
+            dispute_side_b_assertion_id: None,
+            dispute_citations: Vec::new(),
+            dispute_selected_assertion_id: None,
+            dispute_temporal_scope: None,
             created_at: now.clone(),
             updated_at: now.clone(),
         };
@@ -931,6 +1357,14 @@ impl ProposalService {
             approver: None,
             applied_commit_subject: None,
             application: None,
+            dispute_target_status: None,
+            dispute_outcome: None,
+            dispute_synthesis: None,
+            dispute_side_a_assertion_id: None,
+            dispute_side_b_assertion_id: None,
+            dispute_citations: Vec::new(),
+            dispute_selected_assertion_id: None,
+            dispute_temporal_scope: None,
             created_at: now.clone(),
             updated_at: now.clone(),
         };
@@ -1026,6 +1460,14 @@ impl ProposalService {
             approver: None,
             applied_commit_subject: None,
             application: None,
+            dispute_target_status: None,
+            dispute_outcome: None,
+            dispute_synthesis: None,
+            dispute_side_a_assertion_id: None,
+            dispute_side_b_assertion_id: None,
+            dispute_citations: Vec::new(),
+            dispute_selected_assertion_id: None,
+            dispute_temporal_scope: None,
             created_at: now.clone(),
             updated_at: now.clone(),
         };
@@ -1123,6 +1565,226 @@ impl ProposalService {
         Err(invalid(
             "the object is not an existing Source or Wiki Page".to_string(),
         ))
+    }
+
+    fn existing_assertion(
+        &self,
+        assertion_id: &str,
+    ) -> Result<(WikiPageDocument, AssertionBlock), ProposalError> {
+        for page in self.wiki_pages()? {
+            if let Some(assertion) = page.find_assertion(assertion_id) {
+                let assertion = assertion.clone();
+                return Ok((page, assertion));
+            }
+        }
+        Err(self.dispute_error(
+            format!("assertion {assertion_id} does not exist"),
+            "pending",
+        ))
+    }
+
+    fn existing_active_assertion(
+        &self,
+        assertion_id: &str,
+    ) -> Result<(WikiPageDocument, AssertionBlock), ProposalError> {
+        let (page, assertion) = self.existing_assertion(assertion_id)?;
+        if assertion.status != "active" {
+            return Err(self.dispute_error(
+                format!(
+                    "assertion {assertion_id} is {}, not active",
+                    assertion.status
+                ),
+                "pending",
+            ));
+        }
+        if page.frontmatter.status != "active" {
+            return Err(self.dispute_error(
+                format!("page {} is not active", page.frontmatter.page_id),
+                "pending",
+            ));
+        }
+        Ok((page, assertion))
+    }
+
+    fn existing_active_wiki_page(&self, page_id: &str) -> Result<WikiPageDocument, ProposalError> {
+        let path = wiki_page_path(&self.repository, page_id);
+        let content = read_optional(&path)?.ok_or_else(|| {
+            self.dispute_error(format!("page {page_id} does not exist"), "pending")
+        })?;
+        let page = parse_wiki_page(&content)?;
+        if page.frontmatter.status != "active" || page.frontmatter.page_id != page_id {
+            return Err(self.dispute_error(
+                format!("synthesis target {page_id} is not an active page"),
+                "pending",
+            ));
+        }
+        Ok(page)
+    }
+
+    fn canonical_assertion_texts(&self) -> Result<Vec<String>, ProposalError> {
+        Ok(self
+            .wiki_pages()?
+            .iter()
+            .flat_map(|page| page.assertions.iter())
+            .map(|assertion| normalize_canonical_text(&assertion.text))
+            .collect())
+    }
+
+    fn validate_dispute_citations(
+        &self,
+        citations: &[CitationReference],
+    ) -> Result<(), ProposalError> {
+        if citations.is_empty() {
+            return Err(self.dispute_error("a dispute requires evidence", "pending"));
+        }
+        self.store.validate_citations(citations).map_err(|error| {
+            self.dispute_error(
+                format!("dispute evidence does not validate: {error}"),
+                "pending",
+            )
+        })
+    }
+
+    fn validate_dispute_pair_is_new(
+        &self,
+        side_a: &str,
+        side_b: &str,
+    ) -> Result<(), ProposalError> {
+        for dispute in list_dispute_documents(&self.repository).map_err(ProposalError::Config)? {
+            if dispute.contains_pair(side_a, side_b)
+                && matches!(dispute.frontmatter.status.as_str(), "open" | "resolving")
+            {
+                return Err(self.dispute_error(
+                    "an open or resolving dispute already covers this pair",
+                    "pending",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn existing_dispute(&self, dispute_id: &str) -> Result<DisputePageDocument, ProposalError> {
+        let path = dispute_page_path(&self.repository, dispute_id);
+        let content = read_optional(&path)?.ok_or_else(|| {
+            self.dispute_error(format!("dispute {dispute_id} does not exist"), "pending")
+        })?;
+        crate::disputes::parse_dispute_page(&content).map_err(ProposalError::Config)
+    }
+
+    fn validate_dispute_transition(
+        &self,
+        dispute: &DisputePageDocument,
+        target_status: DisputeTargetStatus,
+        outcome: Option<DisputeResolutionOutcome>,
+        selected_assertion_id: Option<&str>,
+    ) -> Result<(), ProposalError> {
+        if !DISPUTE_STATUSES.contains(&dispute.frontmatter.status.as_str()) {
+            return Err(self.dispute_error("current dispute status is invalid", "pending"));
+        }
+        match (dispute.frontmatter.status.as_str(), target_status) {
+            ("open", DisputeTargetStatus::Resolving) => {
+                if outcome.is_some() {
+                    return Err(self.dispute_error("resolving does not take an outcome", "pending"));
+                }
+            }
+            ("open" | "resolving", DisputeTargetStatus::Resolved) => {
+                let Some(outcome) = outcome else {
+                    return Err(self.dispute_error("resolution requires an outcome", "pending"));
+                };
+                if outcome == DisputeResolutionOutcome::Obsolete {
+                    return Err(self.dispute_error(
+                        "use target status obsolete for resolved_obsolete",
+                        "pending",
+                    ));
+                }
+                if matches!(
+                    outcome,
+                    DisputeResolutionOutcome::For | DisputeResolutionOutcome::Against
+                ) && selected_assertion_id.is_none()
+                {
+                    return Err(self.dispute_error(
+                        "for/against resolution requires a selected side",
+                        "pending",
+                    ));
+                }
+                if outcome == DisputeResolutionOutcome::Temporal
+                    && dispute.temporal_scope.trim().is_empty()
+                {
+                    return Err(self.dispute_error(
+                        "temporal resolution requires a temporal scope",
+                        "pending",
+                    ));
+                }
+            }
+            ("open" | "resolving", DisputeTargetStatus::Obsolete) => {}
+            _ => {
+                return Err(self.dispute_error(
+                    format!(
+                        "dispute status {} cannot transition to {}",
+                        dispute.frontmatter.status,
+                        target_status.as_str()
+                    ),
+                    "obsolete",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn dispute_content_hash(
+        &self,
+        dispute_content: &str,
+        wiki_updates: &[(String, WikiPageDocument)],
+    ) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(dispute_content.as_bytes());
+        let mut updates = wiki_updates.to_vec();
+        updates.sort_by(|left, right| left.0.cmp(&right.0));
+        for (_, page) in updates {
+            hasher.update(render_wiki_page(&page).as_bytes());
+        }
+        format!("{:x}", hasher.finalize())
+    }
+
+    fn dispute_error(&self, reason: impl Into<String>, transition: &str) -> ProposalError {
+        ProposalError::Dispute {
+            dispute_id: transition.to_string(),
+            reason: reason.into(),
+        }
+    }
+
+    fn dispute_id_error(
+        &self,
+        dispute_id: &str,
+        reason: impl Into<String>,
+        transition: &str,
+    ) -> ProposalError {
+        let _ = transition;
+        ProposalError::Dispute {
+            dispute_id: dispute_id.to_string(),
+            reason: reason.into(),
+        }
+    }
+
+    fn write_proposal_only(
+        &self,
+        proposal_id: &str,
+        document: &ProposalDocument,
+        timestamp: &str,
+    ) -> Result<ProposalView, ProposalError> {
+        let path = self.proposal_path(proposal_id);
+        std::fs::write(&path, render_proposal(document)).map_err(other_error)?;
+        git::commit_paths(
+            &self.repository,
+            &self.config,
+            std::slice::from_ref(&path),
+            &format!("chore(proposals): propose {proposal_id}"),
+        )?;
+        let mut record = proposal_record_from_document(document);
+        record.validation_result = Some("passed".to_string());
+        self.store.save_proposal(&record)?;
+        let _ = timestamp;
+        self.view_of(document)
     }
 
     /// Revalidates one Candidate Area hint and builds its post-approval snapshots.
@@ -1623,6 +2285,12 @@ impl ProposalService {
         }
         if document.frontmatter.kind == ProposalKind::AreaAssignment {
             return self.approve_area_assignment(&document, actor).await;
+        }
+        if document.frontmatter.kind == ProposalKind::DisputeCreation {
+            return self.approve_dispute_creation(&document, actor).await;
+        }
+        if document.frontmatter.kind == ProposalKind::DisputeResolution {
+            return self.approve_dispute_resolution(&document, actor).await;
         }
         if document.frontmatter.kind != ProposalKind::CandidateAssertionPromotion {
             return Err(ProposalError::Invalid {
@@ -2523,6 +3191,422 @@ impl ProposalService {
             status: ProposalStatus::Applied,
             commit,
             assertion_id: None,
+            object_id: Some(document.frontmatter.target.object_id.clone()),
+            candidate_id: None,
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the proposal was already applied; the derived index was rebuilt".to_string(),
+        })
+    }
+
+    async fn approve_dispute_creation(
+        &self,
+        document: &ProposalDocument,
+        actor: &str,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        if document.frontmatter.status == ProposalStatus::Rejected {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the proposal was already rejected".to_string(),
+                issues: Vec::new(),
+            });
+        }
+        if document.frontmatter.status == ProposalStatus::Applied {
+            return self.replay_dispute(document);
+        }
+        let side_a = document
+            .frontmatter
+            .dispute_side_a_assertion_id
+            .clone()
+            .unwrap_or_default();
+        let side_b = document
+            .frontmatter
+            .dispute_side_b_assertion_id
+            .clone()
+            .unwrap_or_default();
+        self.validate_dispute_citations(&document.frontmatter.dispute_citations)?;
+        let (page_a, assertion_a) = self.existing_active_assertion(&side_a)?;
+        let (page_b, assertion_b) = self.existing_active_assertion(&side_b)?;
+        self.validate_dispute_pair_is_new(&side_a, &side_b)?;
+        let dispute_id = document.frontmatter.target.object_id.clone();
+        if dispute_page_path(&self.repository, &dispute_id).exists() {
+            return Err(self.dispute_id_error(
+                &dispute_id,
+                "the dispute already exists",
+                "obsolete",
+            ));
+        }
+        let mut dispute = DisputePageDocument::new(
+            dispute_id.clone(),
+            document.frontmatter.target.object_title.clone(),
+            side_a.clone(),
+            side_b.clone(),
+            document
+                .frontmatter
+                .dispute_temporal_scope
+                .as_deref()
+                .unwrap_or("not time-scoped"),
+            document.frontmatter.dispute_citations.clone(),
+            document.frontmatter.sensitivity,
+            document.frontmatter.created_at.clone(),
+        );
+        dispute.conflict = format!(
+            "- side A: `{}` {}\n- side B: `{}` {}\n",
+            assertion_a.assertion_id, assertion_a.text, assertion_b.assertion_id, assertion_b.text
+        );
+        dispute.evidence = render_citation_evidence(&document.frontmatter.dispute_citations);
+        let now = document.frontmatter.created_at.clone();
+        let mut after_page = page_a.clone();
+        set_assertion_status(&mut after_page, &side_a, "disputed", &now);
+        let mut updates = vec![(after_page.frontmatter.page_id.clone(), after_page.clone())];
+        if page_b.frontmatter.page_id == page_a.frontmatter.page_id {
+            set_assertion_status(&mut after_page, &side_b, "disputed", &now);
+            updates[0] = (after_page.frontmatter.page_id.clone(), after_page);
+        } else {
+            let mut after_page_b = page_b.clone();
+            set_assertion_status(&mut after_page_b, &side_b, "disputed", &now);
+            updates.push((after_page_b.frontmatter.page_id.clone(), after_page_b));
+        }
+        let after = render_dispute_page(&dispute);
+        self.apply_dispute_snapshot(document, actor, &dispute, &updates, &after, None)
+            .await
+    }
+
+    async fn approve_dispute_resolution(
+        &self,
+        document: &ProposalDocument,
+        actor: &str,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        if document.frontmatter.status == ProposalStatus::Rejected {
+            return Err(ProposalError::Invalid {
+                proposal_id,
+                reason: "the proposal was already rejected".to_string(),
+                issues: Vec::new(),
+            });
+        }
+        if document.frontmatter.status == ProposalStatus::Applied {
+            return self.replay_dispute(document);
+        }
+        let current = self.existing_dispute(&document.frontmatter.target.object_id)?;
+        let target_status = document
+            .frontmatter
+            .dispute_target_status
+            .as_deref()
+            .and_then(parse_dispute_status)
+            .ok_or_else(|| {
+                self.dispute_id_error(
+                    &document.frontmatter.target.object_id,
+                    "the proposal has no dispute target status",
+                    "pending",
+                )
+            })?;
+        let outcome = document
+            .frontmatter
+            .dispute_outcome
+            .as_deref()
+            .and_then(parse_dispute_outcome);
+        let request = DisputeResolutionRequest {
+            dispute_id: document.frontmatter.target.object_id.clone(),
+            target_status,
+            outcome,
+            selected_assertion_id: document.frontmatter.dispute_selected_assertion_id.clone(),
+            temporal_scope: Some(
+                document
+                    .frontmatter
+                    .dispute_temporal_scope
+                    .clone()
+                    .unwrap_or_else(|| current.temporal_scope.clone()),
+            ),
+            synthesis: document.frontmatter.dispute_synthesis.clone(),
+            reason: None,
+            actor: actor.to_string(),
+        };
+        let derived_outcome = if target_status == DisputeTargetStatus::Obsolete {
+            Some(DisputeResolutionOutcome::Obsolete)
+        } else {
+            outcome
+        };
+        self.validate_dispute_transition(
+            &current,
+            target_status,
+            derived_outcome,
+            document
+                .frontmatter
+                .dispute_selected_assertion_id
+                .as_deref(),
+        )?;
+        let (dispute, updates) = self.build_dispute_after(
+            &current,
+            &request,
+            derived_outcome,
+            target_status,
+            document.frontmatter.target.assertion_id.as_deref(),
+            document.frontmatter.created_at.as_str(),
+        )?;
+        let after = render_dispute_page(&dispute);
+        if document.frontmatter.validation_hash.as_deref()
+            != Some(self.dispute_content_hash(&after, &updates).as_str())
+        {
+            return Err(self.dispute_id_error(
+                &document.frontmatter.target.object_id,
+                "the dispute snapshot no longer matches current authority",
+                "obsolete",
+            ));
+        }
+        self.apply_dispute_snapshot(document, actor, &dispute, &updates, &after, None)
+            .await
+    }
+
+    fn build_dispute_after(
+        &self,
+        current: &DisputePageDocument,
+        request: &DisputeResolutionRequest,
+        outcome: Option<DisputeResolutionOutcome>,
+        target_status: DisputeTargetStatus,
+        synthesis_id: Option<&str>,
+        timestamp: &str,
+    ) -> Result<(DisputePageDocument, Vec<(String, WikiPageDocument)>), ProposalError> {
+        let now = timestamp.to_string();
+        let mut dispute = current.clone();
+        dispute.frontmatter.status = target_status.as_str().to_string();
+        dispute.frontmatter.resolution = outcome.map(|outcome| outcome.as_str().to_string());
+        dispute.frontmatter.selected_assertion_id = request.selected_assertion_id.clone();
+        dispute.frontmatter.updated_at = now.clone();
+        if let Some(scope) = &request.temporal_scope {
+            dispute.temporal_scope = scope.clone();
+        }
+        dispute
+            .history
+            .push(format!("{}: {}", target_status.as_str(), now));
+        let mut updates = Vec::new();
+        for side in [
+            &current.frontmatter.side_a_assertion_id,
+            &current.frontmatter.side_b_assertion_id,
+        ] {
+            let (page, assertion) = self.existing_assertion(side)?;
+            let status =
+                resolution_status(side, outcome, &request.selected_assertion_id, &assertion);
+            let existing_page_index = updates
+                .iter()
+                .position(|(page_id, _)| page_id == &page.frontmatter.page_id);
+            if let Some(index) = existing_page_index {
+                set_assertion_status(&mut updates[index].1, side, &status, &now);
+            } else {
+                let (mut page, _) = self.existing_assertion(side)?;
+                set_assertion_status(&mut page, side, &status, &now);
+                updates.push((page.frontmatter.page_id.clone(), page));
+            }
+        }
+        if let Some(synthesis) = &request.synthesis {
+            if outcome != Some(DisputeResolutionOutcome::Synthesis) {
+                return Err(self.dispute_id_error(
+                    &current.frontmatter.dispute_id,
+                    "synthesis input requires resolved_synthesis",
+                    "pending",
+                ));
+            }
+            self.validate_dispute_citations(&synthesis.citations)?;
+            let normalized = normalize_canonical_text(&synthesis.text);
+            if self
+                .canonical_assertion_texts()?
+                .iter()
+                .any(|text| **text == normalized)
+            {
+                return Err(self.dispute_id_error(
+                    &current.frontmatter.dispute_id,
+                    "synthesis text duplicates canonical ownership",
+                    "pending",
+                ));
+            }
+            let existing_page_index = updates
+                .iter()
+                .position(|(page_id, _)| page_id == &synthesis.target_page_id);
+            let mut page = if let Some(index) = existing_page_index {
+                updates[index].1.clone()
+            } else {
+                self.existing_active_wiki_page(&synthesis.target_page_id)?
+            };
+            let Some(assertion_id) = synthesis_id else {
+                return Err(self.dispute_id_error(
+                    &current.frontmatter.dispute_id,
+                    "the proposal does not name the synthesis assertion",
+                    "pending",
+                ));
+            };
+            page.frontmatter.updated_at = now.clone();
+            page.assertions.push(AssertionBlock {
+                assertion_id: assertion_id.to_string(),
+                label: assertion_label(&synthesis.text),
+                text: synthesis.text.clone(),
+                candidate_id: None,
+                source_id: None,
+                status: "active".to_string(),
+                evidence_chunk_ids: synthesis
+                    .citations
+                    .iter()
+                    .map(|citation| citation.chunk_id.clone())
+                    .collect(),
+            });
+            if let Some(index) = existing_page_index {
+                updates[index] = (page.frontmatter.page_id.clone(), page);
+            } else {
+                updates.push((page.frontmatter.page_id.clone(), page));
+            }
+        }
+        Ok((dispute, updates))
+    }
+
+    async fn apply_dispute_snapshot(
+        &self,
+        document: &ProposalDocument,
+        actor: &str,
+        _dispute: &DisputePageDocument,
+        updates: &[(String, WikiPageDocument)],
+        dispute_content: &str,
+        _synthesis_id: Option<&str>,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let now = Utc::now().to_rfc3339();
+        let commit_subject = format!(
+            "feat(disputes): apply {}",
+            document.frontmatter.target.object_id
+        );
+        let commit_message =
+            format!("{commit_subject}\n\nproposal_id: {proposal_id}\napproved_by: {actor}");
+        let mut applied = document.clone();
+        applied.frontmatter.status = ProposalStatus::Applied;
+        applied.frontmatter.updated_at = now.clone();
+        applied.frontmatter.approver = Some(actor.to_string());
+        applied.frontmatter.applied_commit_subject = Some(commit_subject.clone());
+        applied.frontmatter.validation_result = Some("passed".to_string());
+        applied.frontmatter.check_results = Vec::new();
+        applied.frontmatter.application = Some(ProposalApplication {
+            result: ApplicationResult::Applied,
+            actor: actor.to_string(),
+            at: now.clone(),
+            base_commit: document.frontmatter.base_commit.clone(),
+            commit_subject: Some(commit_subject.clone()),
+            error: None,
+        });
+        applied.validation = render_validation("passed", &[], &now);
+        applied.application = render_application(
+            "applied",
+            actor,
+            &now,
+            document.frontmatter.base_commit.as_deref(),
+            Some(&commit_subject),
+            None,
+        );
+
+        let dispute_path =
+            dispute_page_path(&self.repository, &document.frontmatter.target.object_id);
+        let proposal_path = self.proposal_path(&proposal_id);
+        let mut absolute_updates = Vec::new();
+        for (page_id, _) in updates {
+            absolute_updates.push(wiki_page_path(&self.repository, page_id));
+        }
+        let mut originals = Vec::new();
+        for path in &absolute_updates {
+            originals.push(read_optional(path)?);
+        }
+        let original_dispute = read_optional(&dispute_path)?;
+        let original_proposal = read_optional(&proposal_path)?;
+        let write_result = (|| -> Result<(), ConfigError> {
+            if let Some(parent) = dispute_path.parent() {
+                std::fs::create_dir_all(parent).map_err(other_error)?;
+            }
+            std::fs::write(&dispute_path, dispute_content).map_err(other_error)?;
+            for ((_, page), path) in updates.iter().zip(&absolute_updates) {
+                std::fs::write(path, render_wiki_page(page)).map_err(other_error)?;
+            }
+            std::fs::write(&proposal_path, render_proposal(&applied)).map_err(other_error)?;
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let mut restore = Vec::new();
+            for (index, path) in absolute_updates.iter().enumerate() {
+                restore.push((
+                    path,
+                    originals
+                        .get(index)
+                        .and_then(|original| original.as_deref()),
+                ));
+            }
+            restore.push((&dispute_path, original_dispute.as_deref()));
+            restore.push((&proposal_path, original_proposal.as_deref()));
+            self.restore_files(&restore);
+            return Err(ProposalError::Config(error));
+        }
+        let mut paths = absolute_updates.clone();
+        paths.push(dispute_path.clone());
+        paths.push(proposal_path.clone());
+        let commit =
+            match git::commit_paths(&self.repository, &self.config, &paths, &commit_message) {
+                Ok(commit) => commit,
+                Err(error) => {
+                    let mut restore = Vec::new();
+                    for (index, path) in absolute_updates.iter().enumerate() {
+                        restore.push((
+                            path,
+                            originals
+                                .get(index)
+                                .and_then(|original| original.as_deref()),
+                        ));
+                    }
+                    restore.push((&dispute_path, original_dispute.as_deref()));
+                    restore.push((&proposal_path, original_proposal.as_deref()));
+                    self.restore_files(&restore);
+                    return Err(self.record_failure(document, actor, &error.to_string()));
+                }
+            };
+        if self.fault == Some(ApplyFault::AfterCommitBeforeIndex) {
+            return Err(ProposalError::Config(other_error(format!(
+                "the dispute was committed as {commit} but the derived index update failed; replay the proposal to repair the index"
+            ))));
+        }
+        self.rebuild_knowledge_index()?;
+        let mut record = proposal_record_from_document(&applied);
+        record.status = ProposalStatus::Applied.as_str().to_string();
+        record.validation_result = Some("passed".to_string());
+        record.application_result = Some(ApplicationResult::Applied.as_str().to_string());
+        record.application_actor = Some(actor.to_string());
+        record.application_at = Some(now);
+        self.store.save_proposal(&record)?;
+        self.store.set_proposal_application(&proposal_id, &commit)?;
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit: Some(commit),
+            assertion_id: document.frontmatter.target.assertion_id.clone(),
+            object_id: Some(document.frontmatter.target.object_id.clone()),
+            candidate_id: None,
+            validation_hash: document.frontmatter.validation_hash.clone(),
+            errors: Vec::new(),
+            message: "the dispute was applied as one authoritative change".to_string(),
+        })
+    }
+
+    fn replay_dispute(
+        &self,
+        document: &ProposalDocument,
+    ) -> Result<ProposalApplicationOutcome, ProposalError> {
+        let proposal_id = document.frontmatter.proposal_id.clone();
+        let commit = self
+            .store
+            .get_proposal(&proposal_id)
+            .ok()
+            .flatten()
+            .and_then(|record| record.application_commit);
+        self.rebuild_knowledge_index()?;
+        Ok(ProposalApplicationOutcome {
+            proposal_id,
+            result: ApplicationResult::Applied,
+            status: ProposalStatus::Applied,
+            commit,
+            assertion_id: document.frontmatter.target.assertion_id.clone(),
             object_id: Some(document.frontmatter.target.object_id.clone()),
             candidate_id: None,
             validation_hash: document.frontmatter.validation_hash.clone(),
@@ -3568,6 +4652,108 @@ fn add_source_link(document: &mut WikiPageDocument, source_id: &str, source_titl
         source_id: source_id.to_string(),
         title: source_title.to_string(),
     });
+}
+
+fn normalize_canonical_text(text: &str) -> String {
+    text.split_whitespace()
+        .map(str::trim)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn selected_is(assertion_id: &str, selected: &Option<String>) -> bool {
+    selected.as_deref() == Some(assertion_id)
+}
+
+fn resolution_status(
+    assertion_id: &str,
+    outcome: Option<DisputeResolutionOutcome>,
+    selected_assertion_id: &Option<String>,
+    current_assertion: &AssertionBlock,
+) -> String {
+    match outcome {
+        None => current_assertion.status.clone(),
+        Some(DisputeResolutionOutcome::For) => {
+            if selected_is(assertion_id, selected_assertion_id) {
+                "active".to_string()
+            } else {
+                "deprecated".to_string()
+            }
+        }
+        Some(DisputeResolutionOutcome::Against) => {
+            if selected_is(assertion_id, selected_assertion_id) {
+                "deprecated".to_string()
+            } else {
+                "active".to_string()
+            }
+        }
+        Some(DisputeResolutionOutcome::Synthesis | DisputeResolutionOutcome::Obsolete) => {
+            "deprecated".to_string()
+        }
+        Some(DisputeResolutionOutcome::Temporal) => "active".to_string(),
+    }
+}
+
+fn set_assertion_status(
+    page: &mut WikiPageDocument,
+    assertion_id: &str,
+    status: &str,
+    timestamp: &str,
+) {
+    if let Some(assertion) = page.find_assertion_mut(assertion_id) {
+        assertion.status = status.to_string();
+    }
+    page.frontmatter.updated_at = timestamp.to_string();
+}
+
+fn parse_dispute_status(value: &str) -> Option<DisputeTargetStatus> {
+    match value {
+        "resolving" => Some(DisputeTargetStatus::Resolving),
+        "resolved" => Some(DisputeTargetStatus::Resolved),
+        "obsolete" => Some(DisputeTargetStatus::Obsolete),
+        _ => None,
+    }
+}
+
+fn parse_dispute_outcome(value: &str) -> Option<DisputeResolutionOutcome> {
+    match value {
+        "resolved_for" => Some(DisputeResolutionOutcome::For),
+        "resolved_against" => Some(DisputeResolutionOutcome::Against),
+        "resolved_synthesis" => Some(DisputeResolutionOutcome::Synthesis),
+        "resolved_temporal" => Some(DisputeResolutionOutcome::Temporal),
+        "resolved_obsolete" => Some(DisputeResolutionOutcome::Obsolete),
+        _ => None,
+    }
+}
+
+fn render_citation_evidence(citations: &[CitationReference]) -> String {
+    let mut evidence = String::new();
+    for citation in citations {
+        evidence.push_str(&format!(
+            "- `{}` in chunk set `{}` (sha256 `{}`)\n",
+            citation.chunk_id, citation.chunk_set_id, citation.content_sha256
+        ));
+    }
+    evidence.trim_end().to_string()
+}
+
+fn render_dispute_before(target: &ProposalTarget, dispute_content: Option<&str>) -> String {
+    let mut before = format!("### {}\n\n", target.object_id);
+    match dispute_content {
+        Some(content) => before.push_str(content.trim_end()),
+        None => before.push_str("(absent)"),
+    }
+    before.push_str("\n\n");
+    before.trim_end().to_string()
+}
+
+fn render_dispute_after(target: &ProposalTarget, dispute_content: &str) -> String {
+    let mut after = format!("### {}\n\n", target.object_id);
+    after.push_str(dispute_content.trim_end());
+    after.push_str("\n\n");
+    after.trim_end().to_string()
 }
 
 fn render_evidence(candidate: &CandidateAssertion) -> String {

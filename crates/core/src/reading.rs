@@ -144,6 +144,39 @@ pub struct AreaCatalog {
     pub candidate_topics: Vec<CandidateTopicSummary>,
 }
 
+/// One side of a governed Dispute, linked back to its canonical Assertion view.
+#[derive(Debug, Clone, Serialize)]
+pub struct DisputeAssertionView {
+    pub assertion_id: String,
+    pub page_id: String,
+    pub label: String,
+    pub text: String,
+    pub status: String,
+    pub citations: Vec<CitationAnchor>,
+}
+
+/// A complete read view of one Git-authoritative Dispute Page.
+#[derive(Debug, Clone, Serialize)]
+pub struct DisputeView {
+    pub dispute_id: String,
+    pub title: String,
+    pub status: String,
+    pub sensitivity: Sensitivity,
+    pub side_a: DisputeAssertionView,
+    pub side_b: DisputeAssertionView,
+    pub resolution: Option<String>,
+    pub selected_assertion_id: Option<String>,
+    pub citations: Vec<CitationAnchor>,
+    pub conflict: String,
+    pub evidence: String,
+    pub temporal_scope: String,
+    pub resolution_note: String,
+    pub history: Vec<String>,
+    pub file_path: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CandidateAssertionView {
     pub candidate_id: String,
@@ -507,6 +540,32 @@ impl ReadingService {
         Ok(summaries)
     }
 
+    /// Lists complete dispute views, optionally narrowed by controlled status.
+    pub fn disputes(&self, status: Option<&str>) -> Result<Vec<DisputeView>, ConfigError> {
+        let mut views = self
+            .dispute_documents()?
+            .into_iter()
+            .map(|document| self.dispute_view(&document))
+            .collect::<Result<Vec<_>, _>>()?;
+        views.sort_by(|left, right| left.dispute_id.cmp(&right.dispute_id));
+        if let Some(status) = status {
+            views.retain(|view| view.status == status);
+        }
+        Ok(views)
+    }
+
+    /// Reads one complete dispute with both canonical Assertion views.
+    pub fn dispute(&self, dispute_id: &str) -> Result<Option<DisputeView>, ConfigError> {
+        match self
+            .dispute_documents()?
+            .into_iter()
+            .find(|document| document.frontmatter.dispute_id == dispute_id)
+        {
+            Some(document) => Ok(Some(self.dispute_view(&document)?)),
+            None => Ok(None),
+        }
+    }
+
     /// Reads one governed object and dispatches to the matching read view.
     pub fn object(&self, object_id: &str) -> Result<Option<ObjectView>, ConfigError> {
         let projection = self.store.get_object(object_id)?;
@@ -680,6 +739,67 @@ impl ReadingService {
     fn pages(&self) -> Result<Vec<WikiPageDocument>, ConfigError> {
         list_wiki_documents(&self.repository)
     }
+
+    fn dispute_documents(&self) -> Result<Vec<crate::disputes::DisputePageDocument>, ConfigError> {
+        crate::disputes::list_dispute_documents(&self.repository)
+    }
+
+    fn dispute_assertion(&self, assertion_id: &str) -> Result<DisputeAssertionView, ConfigError> {
+        for page in self.pages()? {
+            let Some(block) = page.find_assertion(assertion_id) else {
+                continue;
+            };
+            return Ok(DisputeAssertionView {
+                assertion_id: block.assertion_id.clone(),
+                page_id: page.frontmatter.page_id.clone(),
+                label: block.label.clone(),
+                text: block.text.clone(),
+                status: block.status.clone(),
+                citations: block
+                    .evidence_chunk_ids
+                    .iter()
+                    .map(|chunk_id| self.citation_anchor(chunk_id))
+                    .collect(),
+            });
+        }
+        Err(crate::repo::other_error(format!(
+            "dispute assertion {assertion_id} does not exist"
+        )))
+    }
+
+    fn dispute_view(
+        &self,
+        document: &crate::disputes::DisputePageDocument,
+    ) -> Result<DisputeView, ConfigError> {
+        let side_a = self.dispute_assertion(&document.frontmatter.side_a_assertion_id)?;
+        let side_b = self.dispute_assertion(&document.frontmatter.side_b_assertion_id)?;
+        let path =
+            crate::disputes::dispute_page_path(&self.repository, &document.frontmatter.dispute_id);
+        Ok(DisputeView {
+            dispute_id: document.frontmatter.dispute_id.clone(),
+            title: document.frontmatter.title.clone(),
+            status: document.frontmatter.status.clone(),
+            sensitivity: document.frontmatter.sensitivity,
+            side_a,
+            side_b,
+            resolution: document.frontmatter.resolution.clone(),
+            selected_assertion_id: document.frontmatter.selected_assertion_id.clone(),
+            citations: document
+                .frontmatter
+                .citations
+                .iter()
+                .map(|citation| self.citation_anchor(&citation.chunk_id))
+                .collect(),
+            conflict: document.conflict.clone(),
+            evidence: document.evidence.clone(),
+            temporal_scope: document.temporal_scope.clone(),
+            resolution_note: document.resolution.clone(),
+            history: document.history.clone(),
+            file_path: relative_path(&self.repository, &path),
+            created_at: document.frontmatter.created_at.clone(),
+            updated_at: document.frontmatter.updated_at.clone(),
+        })
+    }
 }
 
 pub fn object_type_from_id(object_id: &str) -> String {
@@ -694,7 +814,7 @@ pub fn object_type_from_id(object_id: &str) -> String {
         ("proposal_", "change_proposal"),
         ("rel_", "relationship"),
         ("area_", "area_page"),
-        ("dsp_", "dispute_page"),
+        ("disp_", "dispute_page"),
     ] {
         if object_id.starts_with(prefix) {
             return object_type.to_string();

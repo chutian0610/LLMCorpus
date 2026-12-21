@@ -10,11 +10,11 @@ use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
     AreaAssignmentRequest, CandidateAreaPromotionRequest, CandidatePromotionRequest,
-    CandidateRelationshipPromotionRequest, Config, ExtractionService, FeedbackService,
-    GraphRequest, HumanEditService, KnowledgeIndex, OpenAiCompatibleModelClient,
-    OpenAiCompatibleQueryModelClient, ProposalError, ProposalKind, ProposalService, ProposalStatus,
-    QueryRequest, QueryService, RawIngestionService, ReadingService, RuntimeStore, SearchQuery,
-    Sensitivity, build_graph,
+    CandidateRelationshipPromotionRequest, Config, DisputeCreationRequest,
+    DisputeResolutionRequest, ExtractionService, FeedbackService, GraphRequest, HumanEditService,
+    KnowledgeIndex, OpenAiCompatibleModelClient, OpenAiCompatibleQueryModelClient, ProposalError,
+    ProposalKind, ProposalService, ProposalStatus, QueryRequest, QueryService, RawIngestionService,
+    ReadingService, RuntimeStore, SearchQuery, Sensitivity, build_graph,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -73,6 +73,13 @@ pub struct CreateProposalRequest {
     pub new_page_title: Option<String>,
     pub reason: Option<String>,
     pub actor: Option<String>,
+    pub dispute_creation: Option<DisputeCreationRequest>,
+    pub dispute_resolution: Option<DisputeResolutionRequest>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DisputeParameters {
+    pub status: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -327,6 +334,8 @@ pub fn create_router_with_query(
         .route("/api/v1/assertions", get(assertions))
         .route("/api/v1/areas", get(areas))
         .route("/api/v1/areas/{area_id}", get(area))
+        .route("/api/v1/disputes", get(disputes))
+        .route("/api/v1/disputes/{dispute_id}", get(dispute))
         .route("/api/v1/search", get(search))
         .route("/api/v1/objects/{object_id}", get(object))
         .route("/api/v1/pages/{page_id}", get(page))
@@ -1038,6 +1047,48 @@ async fn create_proposal(
             Err(error) => proposal_error(&error),
         };
     }
+    if request.kind == ProposalKind::DisputeCreation.as_str() {
+        let Some(mut creation) = request.dispute_creation else {
+            return error_response(
+                "DISPUTE_CREATION_REQUIRED",
+                "dispute creation needs a dispute_creation object",
+                StatusCode::BAD_REQUEST,
+            );
+        };
+        creation.actor = request
+            .actor
+            .clone()
+            .unwrap_or_else(|| "local-user".to_string());
+        let result = state.proposals.create_dispute(creation);
+        return match result {
+            Ok(proposal) => envelope(
+                json!({ "data": proposal, "error": Value::Null }),
+                StatusCode::CREATED,
+            ),
+            Err(error) => proposal_error(&error),
+        };
+    }
+    if request.kind == ProposalKind::DisputeResolution.as_str() {
+        let Some(mut resolution) = request.dispute_resolution else {
+            return error_response(
+                "DISPUTE_RESOLUTION_REQUIRED",
+                "dispute resolution needs a dispute_resolution object",
+                StatusCode::BAD_REQUEST,
+            );
+        };
+        resolution.actor = request
+            .actor
+            .clone()
+            .unwrap_or_else(|| "local-user".to_string());
+        let result = state.proposals.create_dispute_resolution(resolution);
+        return match result {
+            Ok(proposal) => envelope(
+                json!({ "data": proposal, "error": Value::Null }),
+                StatusCode::CREATED,
+            ),
+            Err(error) => proposal_error(&error),
+        };
+    }
     if request.kind != ProposalKind::CandidateAssertionPromotion.as_str() {
         return error_response(
             "UNSUPPORTED_PROPOSAL_KIND",
@@ -1226,6 +1277,42 @@ async fn assertion(State(state): State<AppState>, Path(assertion_id): Path<Strin
     }
 }
 
+async fn disputes(
+    State(state): State<AppState>,
+    Query(parameters): Query<DisputeParameters>,
+) -> Response {
+    match state.reading.disputes(parameters.status.as_deref()) {
+        Ok(disputes) => envelope(
+            json!({ "data": disputes, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "DISPUTES_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn dispute(State(state): State<AppState>, Path(dispute_id): Path<String>) -> Response {
+    match state.reading.dispute(&dispute_id) {
+        Ok(Some(dispute)) => envelope(
+            json!({ "data": dispute, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "DISPUTE_NOT_FOUND",
+            "the Dispute Page does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "DISPUTE_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
 async fn rebuild_index(State(state): State<AppState>) -> Response {
     match state.knowledge.rebuild() {
         Ok(report) => envelope(
@@ -1403,6 +1490,11 @@ fn proposal_error(error: &ProposalError) -> Response {
         ),
         ProposalError::CandidateArea { .. } => error_response(
             "CANDIDATE_AREA_INVALID",
+            &error.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ProposalError::Dispute { .. } => error_response(
+            "DISPUTE_INVALID",
             &error.to_string(),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
