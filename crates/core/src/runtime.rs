@@ -13,7 +13,12 @@ use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 8;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 9;
+
+const AREA_CLASSIFICATION_COLUMNS_SQL: &str = r#"
+                    ALTER TABLE sources ADD COLUMN primary_area_id TEXT;
+                    ALTER TABLE sources ADD COLUMN topics_json TEXT NOT NULL DEFAULT '[]';
+"#;
 
 const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                     CREATE TABLE IF NOT EXISTS sources (
@@ -32,6 +37,10 @@ const SOURCE_AND_EXTRACTION_SCHEMA_SQL: &str = r#"
                         candidate_assertions_json TEXT NOT NULL,
                         candidate_relationships_json TEXT NOT NULL,
                         candidate_classifications_json TEXT NOT NULL,
+                        candidate_area_hints_json TEXT NOT NULL DEFAULT '[]',
+                        candidate_topic_hints_json TEXT NOT NULL DEFAULT '[]',
+                        primary_area_id TEXT,
+                        topics_json TEXT NOT NULL DEFAULT '[]',
                         created_at TEXT NOT NULL,
                         updated_at TEXT NOT NULL
                     );
@@ -347,7 +356,7 @@ impl RuntimeStore {
                     {relationship_schema}
                     {query_schema}
                     {feedback_schema}
-                    PRAGMA user_version = 8;
+                    PRAGMA user_version = 9;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
@@ -405,7 +414,7 @@ impl RuntimeStore {
                     {relationship_schema}
                     {query_schema}
                     {feedback_schema}
-                    PRAGMA user_version = 8;
+                    PRAGMA user_version = 9;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
@@ -419,18 +428,22 @@ impl RuntimeStore {
             connection
                 .execute_batch(&format!(
                     r#"
+                    ALTER TABLE sources ADD COLUMN candidate_area_hints_json TEXT NOT NULL DEFAULT '[]';
+                    ALTER TABLE sources ADD COLUMN candidate_topic_hints_json TEXT NOT NULL DEFAULT '[]';
+                    {area_columns}
                     {promotion_schema}
                     {search_schema}
                     {relationship_schema}
                     {query_schema}
                     {feedback_schema}
-                    PRAGMA user_version = 8;
+                    PRAGMA user_version = 9;
                     "#,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
                     feedback_schema = FEEDBACK_SCHEMA_SQL,
+                    area_columns = AREA_CLASSIFICATION_COLUMNS_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 4 {
@@ -438,58 +451,94 @@ impl RuntimeStore {
                 .execute_batch(&format!(
                     r#"
                     ALTER TABLE sources ADD COLUMN sensitivity TEXT NOT NULL DEFAULT 'local-only';
+                    ALTER TABLE sources ADD COLUMN candidate_area_hints_json TEXT NOT NULL DEFAULT '[]';
+                    ALTER TABLE sources ADD COLUMN candidate_topic_hints_json TEXT NOT NULL DEFAULT '[]';
+                    {area_columns}
                     {search_schema}
                     {relationship_schema}
                     {query_schema}
                     {feedback_schema}
-                    PRAGMA user_version = 8;
+                    PRAGMA user_version = 9;
                     "#,
                     search_schema = SEARCH_SCHEMA_SQL,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
                     feedback_schema = FEEDBACK_SCHEMA_SQL,
+                    area_columns = AREA_CLASSIFICATION_COLUMNS_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 5 {
             connection
                 .execute_batch(&format!(
                     r#"
+                    ALTER TABLE sources ADD COLUMN candidate_area_hints_json TEXT NOT NULL DEFAULT '[]';
+                    ALTER TABLE sources ADD COLUMN candidate_topic_hints_json TEXT NOT NULL DEFAULT '[]';
+                    {area_columns}
                     {relationship_schema}
                     {query_schema}
                     {feedback_schema}
-                    PRAGMA user_version = 8;
+                    PRAGMA user_version = 9;
                     "#,
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
                     feedback_schema = FEEDBACK_SCHEMA_SQL,
+                    area_columns = AREA_CLASSIFICATION_COLUMNS_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 6 {
             connection
                 .execute_batch(&format!(
                     r#"
+                    ALTER TABLE sources ADD COLUMN candidate_area_hints_json TEXT NOT NULL DEFAULT '[]';
+                    ALTER TABLE sources ADD COLUMN candidate_topic_hints_json TEXT NOT NULL DEFAULT '[]';
+                    {area_columns}
                     {query_schema}
                     {feedback_schema}
-                    PRAGMA user_version = 8;
+                    PRAGMA user_version = 9;
                     "#,
                     query_schema = QUERY_SCHEMA_SQL,
                     feedback_schema = FEEDBACK_SCHEMA_SQL,
+                    area_columns = AREA_CLASSIFICATION_COLUMNS_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 7 {
             connection
-                .execute_batch(FEEDBACK_SCHEMA_SQL)
+                .execute_batch(&format!(
+                    "{FEEDBACK_SCHEMA_SQL}\nALTER TABLE sources ADD COLUMN candidate_area_hints_json TEXT NOT NULL DEFAULT '[]';\nALTER TABLE sources ADD COLUMN candidate_topic_hints_json TEXT NOT NULL DEFAULT '[]';{area_columns}"
+                    ,
+                    area_columns = AREA_CLASSIFICATION_COLUMNS_SQL
+                ))
                 .map_err(other_error)?;
             connection
                 .execute(
                     "UPDATE schema_metadata
-                     SET application_schema_version = 8, migration_name = 'add-governed-feedback'
+                     SET application_schema_version = 9, migration_name = 'add-governed-feedback'
                      WHERE id = 1",
                     [],
                 )
                 .map_err(other_error)?;
             connection
-                .execute("PRAGMA user_version = 8", [])
+                .execute("PRAGMA user_version = 9", [])
+                .map_err(other_error)?;
+        } else if found == 8 {
+            connection
+                .execute_batch(
+                    "ALTER TABLE sources ADD COLUMN candidate_area_hints_json TEXT NOT NULL DEFAULT '[]';\
+                     ALTER TABLE sources ADD COLUMN candidate_topic_hints_json TEXT NOT NULL DEFAULT '[]';\
+                     ALTER TABLE sources ADD COLUMN primary_area_id TEXT;\
+                     ALTER TABLE sources ADD COLUMN topics_json TEXT NOT NULL DEFAULT '[]';",
+                )
+                .map_err(other_error)?;
+            connection
+                .execute(
+                    "UPDATE schema_metadata
+                     SET application_schema_version = 9, migration_name = 'add-area-hints'
+                     WHERE id = 1",
+                    [],
+                )
+                .map_err(other_error)?;
+            connection
+                .execute("PRAGMA user_version = 9", [])
                 .map_err(other_error)?;
         } else if found != RUNTIME_SCHEMA_VERSION {
             return Err(ConfigError::Other(anyhow::anyhow!(

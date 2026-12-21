@@ -5,12 +5,12 @@ use axum::{
     http::{Request, StatusCode},
 };
 use llmcorpus_core::{
-    AssertionBlock, ChunkSetManifest, Config, ExtractionService, FeedbackService,
-    IngestionModelClient, MemoryStorage, ModelCompletionRequest, ModelCompletionResponse,
-    ModelUsage, ProposalService, QueryModelClient, QueryModelResponse, QueryService,
-    QueryTokenUsage, RawBlobStorage, RawIngestionService, RawOrigin, RawRecord, RuntimeStore,
-    SourceRecord, StableId, WikiPageDocument, WikiPageSource, initialize_repository,
-    render_source_page, render_wiki_page,
+    AssertionBlock, CandidateAreaHint, ChunkSetManifest, CitationReference, Config,
+    ExtractionService, FeedbackService, IngestionModelClient, MemoryStorage,
+    ModelCompletionRequest, ModelCompletionResponse, ModelUsage, ProposalService, QueryModelClient,
+    QueryModelResponse, QueryService, QueryTokenUsage, RawBlobStorage, RawIngestionService,
+    RawOrigin, RawRecord, RuntimeStore, SourceRecord, StableId, WikiPageDocument, WikiPageSource,
+    initialize_repository, render_source_page, render_wiki_page,
 };
 use llmcorpus_server::{
     AUTHORIZATION_PREFIX, QueryRouterServices, create_router_with_extraction,
@@ -197,6 +197,10 @@ fn write_corpus(system: &TestSystem, name: &str) -> (String, String, String) {
         }],
         candidate_relationships: Vec::new(),
         candidate_classifications: vec!["technical-reference".to_string()],
+        candidate_area_hints: Vec::new(),
+        candidate_topic_hints: Vec::new(),
+        primary_area_id: None,
+        topics: Vec::new(),
         created_at: "2026-12-15T00:00:00Z".to_string(),
         updated_at: "2026-12-15T00:00:00Z".to_string(),
     };
@@ -262,6 +266,41 @@ fn app(system: &TestSystem, token: &str) -> axum::Router {
             system.store.clone(),
         )),
     )
+}
+
+fn add_area_hint(system: &TestSystem, title: &str) -> (String, String) {
+    let mut source = system.store.list_sources().unwrap().remove(0);
+    let chunk = system
+        .store
+        .chunks_for_set(&source.chunk_set_id)
+        .unwrap()
+        .remove(0);
+    let candidate_area_id = StableId::generate("carea_").unwrap().as_str().to_string();
+    source.candidate_area_hints.push(CandidateAreaHint {
+        candidate_area_id: candidate_area_id.clone(),
+        title: title.to_string(),
+        aliases: vec!["Distribution".to_string()],
+        confidence: 0.8,
+        inclusion_criteria: "Evidence about consensus or replication.".to_string(),
+        citations: vec![CitationReference {
+            chunk_set_id: chunk.chunk_set_id,
+            chunk_id: chunk.chunk_id,
+            content_sha256: chunk.content_sha256,
+        }],
+        extraction_record_id: source.extraction_record_id.clone(),
+        lifecycle_status: "new".to_string(),
+        promoted_area_id: None,
+    });
+    std::fs::write(
+        system
+            .repository
+            .join("sources")
+            .join(format!("{}.md", source.source_id)),
+        render_source_page(&source),
+    )
+    .unwrap();
+    system.store.save_source(&source).unwrap();
+    (candidate_area_id, source.source_id)
 }
 
 fn query_app(
@@ -413,6 +452,155 @@ async fn the_search_endpoint_returns_grouped_hits_with_evidence() {
         hit["evidence_chunk_ids"].as_array().unwrap().len(),
         1,
         "the hit carries its evidence anchors"
+    );
+}
+
+#[tokio::test]
+async fn areas_separate_candidate_hints_from_confirmed_area_pages() {
+    let system = test_system();
+    let token = "local-secret".to_string();
+    let _ = write_corpus(&system, "Raft");
+    let app = app(&system, &token);
+    let rebuild = request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+    assert_eq!(rebuild.0, StatusCode::OK);
+    let (candidate_area_id, source_id) = add_area_hint(&system, "Distributed Systems");
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+
+    let before = request(app.clone(), "GET", "/api/v1/areas", &token, None).await;
+    assert_eq!(before.0, StatusCode::OK);
+    let before: Value = serde_json::from_slice(&before.1).unwrap();
+    assert_eq!(before["data"]["areas"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        before["data"]["candidate_areas"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        before["data"]["candidate_areas"][0]["record_type"]
+            .as_str()
+            .unwrap_or("candidate"),
+        "candidate"
+    );
+    assert_eq!(
+        before["data"]["candidate_areas"][0]["source_id"],
+        source_id.as_str()
+    );
+
+    let created = request(
+        app.clone(),
+        "POST",
+        "/api/v1/proposals",
+        &token,
+        Some(Json(serde_json::json!({
+            "kind": "candidate_area_promotion",
+            "candidate_area_id": candidate_area_id,
+            "actor": "local-user"
+        }))),
+    )
+    .await;
+    assert_eq!(created.0, StatusCode::CREATED);
+    let created: Value = serde_json::from_slice(&created.1).unwrap();
+    let proposal_id = created["data"]["proposal_id"].as_str().unwrap().to_string();
+    assert_eq!(created["data"]["kind"], "candidate_area_promotion");
+
+    let approved = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/proposals/{proposal_id}/approve"),
+        &token,
+        Some(Json(serde_json::json!({"actor": "reviewer"}))),
+    )
+    .await;
+    assert_eq!(approved.0, StatusCode::OK);
+    let approved: Value = serde_json::from_slice(&approved.1).unwrap();
+    let area_id = approved["data"]["object_id"].as_str().unwrap().to_string();
+    request(app.clone(), "POST", "/api/v1/index/rebuild", &token, None).await;
+
+    let after = request(app.clone(), "GET", "/api/v1/areas", &token, None).await;
+    let after: Value = serde_json::from_slice(&after.1).unwrap();
+    assert_eq!(after["data"]["areas"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        after["data"]["areas"][0]["record_type"]
+            .as_str()
+            .unwrap_or("confirmed"),
+        "confirmed"
+    );
+    assert_eq!(
+        after["data"]["candidate_areas"][0]["lifecycle_status"],
+        "accepted"
+    );
+    assert_eq!(
+        after["data"]["candidate_areas"][0]["promoted_area_id"],
+        area_id.as_str()
+    );
+
+    let detail = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/areas/{area_id}"),
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(detail.0, StatusCode::OK);
+    let detail: Value = serde_json::from_slice(&detail.1).unwrap();
+    assert_eq!(detail["data"]["title"], "Distributed Systems");
+    assert_eq!(detail["data"]["aliases"].as_array().unwrap().len(), 1);
+    assert!(detail["data"]["inclusion_criteria"].is_string());
+    assert_eq!(
+        detail["data"]["candidate_lineage"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let assigned = request(
+        app.clone(),
+        "POST",
+        "/api/v1/proposals",
+        &token,
+        Some(Json(serde_json::json!({
+            "kind": "area_assignment",
+            "object_id": source_id,
+            "primary_area_id": area_id,
+            "topics": ["consensus", "replication"],
+            "actor": "local-user"
+        }))),
+    )
+    .await;
+    assert_eq!(assigned.0, StatusCode::CREATED);
+    let assigned: Value = serde_json::from_slice(&assigned.1).unwrap();
+    let assignment_id = assigned["data"]["proposal_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let applied = request(
+        app.clone(),
+        "POST",
+        &format!("/api/v1/proposals/{assignment_id}/approve"),
+        &token,
+        Some(Json(serde_json::json!({"actor": "reviewer"}))),
+    )
+    .await;
+    assert_eq!(applied.0, StatusCode::OK);
+    let source = request(
+        app.clone(),
+        "GET",
+        &format!("/api/v1/sources/{source_id}"),
+        &token,
+        None,
+    )
+    .await;
+    let source: Value = serde_json::from_slice(&source.1).unwrap();
+    let applied: Value = serde_json::from_slice(&applied.1).unwrap();
+    assert_eq!(applied["data"]["result"], "applied");
+    assert_eq!(
+        source["data"]["source"]["primary_area_id"],
+        area_id.as_str()
+    );
+    assert_eq!(
+        source["data"]["source"]["topics"].as_array().unwrap().len(),
+        2
     );
 }
 

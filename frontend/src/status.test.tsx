@@ -129,7 +129,7 @@ describe("system status", () => {
             raw_id: "raw_01EXAMPLEULID0000000000",
             chunk_set_id: "chunkset_01EXAMPLEULID000000000",
             model: "local-model",
-            prompt_template_id: "source-extraction-v2",
+            prompt_template_id: "source-extraction-v3",
             prompt_template_sha256:
               "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             input_chunks: [],

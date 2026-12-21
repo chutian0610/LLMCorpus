@@ -18,16 +18,19 @@ use crate::{
     runtime::{RawRecord, RuntimeStore, TaskRecord},
 };
 
-pub const PROMPT_TEMPLATE_ID: &str = "source-extraction-v2";
-pub const PROMPT_SCHEMA_VERSION: &str = "source-extraction-schema-v2";
+pub const PROMPT_TEMPLATE_ID: &str = "source-extraction-v3";
+pub const PROMPT_SCHEMA_VERSION: &str = "source-extraction-schema-v3";
 pub const PROMPT_TEMPLATE: &str = r#"You are the local ingestion extractor for LLMCorpus.
 Return only one JSON object. Do not generate Stable IDs. Do not modify existing objects.
 The title, summary, key points, structure, and classifications must describe only the supplied chunks.
 Every candidate assertion and relationship must cite one of the supplied chunk references and reproduce its chunk_set_id, chunk_id, and content_sha256 exactly.
 Use relation_type only from: supports, refines, supersedes, contradicts, depends_on, related_to between Wiki Pages, and duplicate_of, version_of, translation_of, supersedes between Sources.
-Required JSON keys: title, source_reference, language, summary, key_points, structure, candidate_assertions, candidate_relationships, candidate_classifications.
+Required JSON keys: title, source_reference, language, summary, key_points, structure, candidate_assertions, candidate_relationships, candidate_classifications, candidate_area_hints, candidate_topic_hints.
 Candidate assertions require text, confidence from 0.0 to 1.0, classification, and citations.
-Candidate relationships require from_page_title, to_page_title, relation_type, confidence, and citations."#;
+Candidate relationships require from_page_title, to_page_title, relation_type, confidence, and citations.
+Candidate area hints require title, aliases, confidence from 0.0 to 1.0, inclusion_criteria, and citations.
+Candidate topic hints require title, confidence from 0.0 to 1.0, and citations.
+Use these arrays only when the cited chunks support the topical grouping; empty arrays are valid."#;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelCompletionRequest {
@@ -163,6 +166,32 @@ pub struct CandidateRelationship {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CandidateAreaHint {
+    pub candidate_area_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub confidence: f64,
+    #[serde(default)]
+    pub inclusion_criteria: String,
+    pub citations: Vec<CitationReference>,
+    pub extraction_record_id: String,
+    pub lifecycle_status: String,
+    #[serde(default)]
+    pub promoted_area_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CandidateTopicHint {
+    pub candidate_topic_id: String,
+    pub title: String,
+    pub confidence: f64,
+    pub citations: Vec<CitationReference>,
+    pub extraction_record_id: String,
+    pub lifecycle_status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SourceRecord {
     pub source_id: String,
     /// The access classification that controls where the Source may be processed.
@@ -181,6 +210,14 @@ pub struct SourceRecord {
     pub candidate_assertions: Vec<CandidateAssertion>,
     pub candidate_relationships: Vec<CandidateRelationship>,
     pub candidate_classifications: Vec<String>,
+    #[serde(default)]
+    pub candidate_area_hints: Vec<CandidateAreaHint>,
+    #[serde(default)]
+    pub candidate_topic_hints: Vec<CandidateTopicHint>,
+    #[serde(default)]
+    pub primary_area_id: Option<String>,
+    #[serde(default)]
+    pub topics: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -234,6 +271,10 @@ struct ModelExtractionOutput {
     candidate_assertions: Vec<ModelAssertion>,
     candidate_relationships: Vec<ModelRelationship>,
     candidate_classifications: Vec<String>,
+    #[serde(default)]
+    candidate_area_hints: Vec<ModelAreaHint>,
+    #[serde(default)]
+    candidate_topic_hints: Vec<ModelTopicHint>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -251,6 +292,26 @@ struct ModelRelationship {
     from_page_title: String,
     to_page_title: String,
     relation_type: String,
+    confidence: f64,
+    citations: Vec<CitationReference>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ModelAreaHint {
+    title: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+    confidence: f64,
+    #[serde(default)]
+    inclusion_criteria: String,
+    citations: Vec<CitationReference>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ModelTopicHint {
+    title: String,
     confidence: f64,
     citations: Vec<CitationReference>,
 }
@@ -857,6 +918,44 @@ impl ExtractionService {
                 })
             })
             .collect::<Result<Vec<_>, ConfigError>>()?;
+        let area_hints = context
+            .output
+            .candidate_area_hints
+            .iter()
+            .map(|hint| {
+                Ok(CandidateAreaHint {
+                    candidate_area_id: StableId::generate("carea_")?.as_str().to_string(),
+                    title: hint.title.trim().to_string(),
+                    aliases: hint
+                        .aliases
+                        .iter()
+                        .map(|alias| alias.trim().to_string())
+                        .filter(|alias| !alias.is_empty())
+                        .collect(),
+                    confidence: hint.confidence,
+                    inclusion_criteria: hint.inclusion_criteria.trim().to_string(),
+                    citations: hint.citations.clone(),
+                    extraction_record_id: context.extraction_id.to_string(),
+                    lifecycle_status: "new".to_string(),
+                    promoted_area_id: None,
+                })
+            })
+            .collect::<Result<Vec<_>, ConfigError>>()?;
+        let topic_hints = context
+            .output
+            .candidate_topic_hints
+            .iter()
+            .map(|hint| {
+                Ok(CandidateTopicHint {
+                    candidate_topic_id: StableId::generate("ctopic_")?.as_str().to_string(),
+                    title: hint.title.trim().to_string(),
+                    confidence: hint.confidence,
+                    citations: hint.citations.clone(),
+                    extraction_record_id: context.extraction_id.to_string(),
+                    lifecycle_status: "new".to_string(),
+                })
+            })
+            .collect::<Result<Vec<_>, ConfigError>>()?;
         Ok(SourceRecord {
             source_id: context.source_id.to_string(),
             sensitivity: self.config.sensitivity.default,
@@ -873,6 +972,10 @@ impl ExtractionService {
             candidate_assertions: assertions,
             candidate_relationships: relationships,
             candidate_classifications: context.output.candidate_classifications.clone(),
+            candidate_area_hints: area_hints,
+            candidate_topic_hints: topic_hints,
+            primary_area_id: None,
+            topics: Vec::new(),
             created_at: context.timestamp.to_string(),
             updated_at: context.timestamp.to_string(),
         })
@@ -890,8 +993,8 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .execute(
-                "INSERT INTO sources (source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at, sensitivity)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                "INSERT INTO sources (source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, candidate_area_hints_json, candidate_topic_hints_json, primary_area_id, topics_json, created_at, updated_at, sensitivity)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
                  ON CONFLICT(source_id) DO UPDATE SET
                    title = excluded.title,
                    lifecycle_status = excluded.lifecycle_status,
@@ -903,6 +1006,10 @@ impl RuntimeStore {
                    candidate_assertions_json = excluded.candidate_assertions_json,
                    candidate_relationships_json = excluded.candidate_relationships_json,
                    candidate_classifications_json = excluded.candidate_classifications_json,
+                   candidate_area_hints_json = excluded.candidate_area_hints_json,
+                   candidate_topic_hints_json = excluded.candidate_topic_hints_json,
+                   primary_area_id = excluded.primary_area_id,
+                   topics_json = excluded.topics_json,
                    updated_at = excluded.updated_at,
                    sensitivity = excluded.sensitivity",
                 rusqlite::params![
@@ -920,6 +1027,10 @@ impl RuntimeStore {
                     serde_json::to_string(&source.candidate_assertions).map_err(other_error)?,
                     serde_json::to_string(&source.candidate_relationships).map_err(other_error)?,
                     serde_json::to_string(&source.candidate_classifications).map_err(other_error)?,
+                    serde_json::to_string(&source.candidate_area_hints).map_err(other_error)?,
+                    serde_json::to_string(&source.candidate_topic_hints).map_err(other_error)?,
+                    source.primary_area_id,
+                    serde_json::to_string(&source.topics).map_err(other_error)?,
                     source.created_at,
                     source.updated_at,
                     source.sensitivity.as_str()
@@ -932,7 +1043,7 @@ impl RuntimeStore {
     pub fn list_sources(&self) -> Result<Vec<SourceRecord>, ConfigError> {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         let mut statement = connection
-            .prepare("SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at, sensitivity FROM sources ORDER BY created_at, source_id")
+            .prepare("SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, candidate_area_hints_json, candidate_topic_hints_json, primary_area_id, topics_json, created_at, updated_at, sensitivity FROM sources ORDER BY created_at, source_id")
             .map_err(other_error)?;
         statement
             .query_map([], map_source)
@@ -945,7 +1056,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .query_row(
-                "SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at, sensitivity FROM sources WHERE original_raw_id = ?1",
+                "SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, candidate_area_hints_json, candidate_topic_hints_json, primary_area_id, topics_json, created_at, updated_at, sensitivity FROM sources WHERE original_raw_id = ?1",
                 [raw_id],
                 map_source,
             )
@@ -957,7 +1068,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .query_row(
-                "SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, created_at, updated_at, sensitivity FROM sources WHERE source_id = ?1",
+                "SELECT source_id, original_raw_id, readable_raw_id, chunk_set_id, title, lifecycle_status, extraction_status, extraction_record_id, summary, key_points_json, structure, candidate_assertions_json, candidate_relationships_json, candidate_classifications_json, candidate_area_hints_json, candidate_topic_hints_json, primary_area_id, topics_json, created_at, updated_at, sensitivity FROM sources WHERE source_id = ?1",
                 [source_id],
                 map_source,
             )
@@ -1040,9 +1151,11 @@ fn map_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<SourceRecord> {
     let assertions: String = row.get(11)?;
     let relationships: String = row.get(12)?;
     let classifications: String = row.get(13)?;
+    let area_hints: String = row.get(14)?;
+    let topic_hints: String = row.get(15)?;
     Ok(SourceRecord {
         source_id: row.get(0)?,
-        sensitivity: Sensitivity::parse(&row.get::<_, String>(16)?)
+        sensitivity: Sensitivity::parse(&row.get::<_, String>(20)?)
             .unwrap_or(Sensitivity::LocalOnly),
         original_raw_id: row.get(1)?,
         readable_raw_id: row.get(2)?,
@@ -1060,8 +1173,17 @@ fn map_source(row: &rusqlite::Row<'_>) -> rusqlite::Result<SourceRecord> {
             .map_err(json_conversion_error(12))?,
         candidate_classifications: serde_json::from_str(&classifications)
             .map_err(json_conversion_error(13))?,
-        created_at: row.get(14)?,
-        updated_at: row.get(15)?,
+        candidate_area_hints: serde_json::from_str(&area_hints)
+            .map_err(json_conversion_error(14))?,
+        candidate_topic_hints: serde_json::from_str(&topic_hints)
+            .map_err(json_conversion_error(15))?,
+        primary_area_id: row.get(16).ok().flatten(),
+        topics: row
+            .get::<_, String>(17)
+            .map(|topics| serde_json::from_str(&topics).unwrap_or_default())
+            .unwrap_or_default(),
+        created_at: row.get(18)?,
+        updated_at: row.get(19)?,
     })
 }
 
@@ -1207,6 +1329,25 @@ fn validate_output(
         }
         validate_citation_set(&relationship.citations, chunk_set, &chunk_ids, store)?;
     }
+    for hint in &output.candidate_area_hints {
+        if hint.title.trim().is_empty()
+            || !(0.0..=1.0).contains(&hint.confidence)
+            || hint.citations.is_empty()
+            || hint.aliases.iter().any(|alias| alias.trim().is_empty())
+        {
+            anyhow::bail!("candidate area hint has invalid title, confidence, or citations");
+        }
+        validate_citation_set(&hint.citations, chunk_set, &chunk_ids, store)?;
+    }
+    for hint in &output.candidate_topic_hints {
+        if hint.title.trim().is_empty()
+            || !(0.0..=1.0).contains(&hint.confidence)
+            || hint.citations.is_empty()
+        {
+            anyhow::bail!("candidate topic hint has invalid title, confidence, or citations");
+        }
+        validate_citation_set(&hint.citations, chunk_set, &chunk_ids, store)?;
+    }
     Ok(())
 }
 
@@ -1312,6 +1453,52 @@ pub fn render_source_page(source: &SourceRecord) -> String {
     } else {
         for candidate in &source.candidate_relationships {
             page.push_str(&render_candidate_relationship(candidate));
+        }
+    }
+    if !source.candidate_area_hints.is_empty() || !source.candidate_topic_hints.is_empty() {
+        page.push_str("\n## Candidate Areas\n");
+        if source.candidate_area_hints.is_empty() {
+            page.push_str("_None_\n");
+        } else {
+            for hint in &source.candidate_area_hints {
+                let citations = hint
+                    .citations
+                    .iter()
+                    .map(|reference| format!("`{}`", reference.chunk_id))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                page.push_str(&format!(
+                    "### {}\n- title: {}\n- aliases: {}\n- confidence: {:.2}\n- inclusion criteria: {}\n- lifecycle: {}\n- evidence: {}\n",
+                    hint.candidate_area_id,
+                    hint.title,
+                    hint.aliases.join("; "),
+                    hint.confidence,
+                    hint.inclusion_criteria,
+                    hint.lifecycle_status,
+                    citations,
+                ));
+            }
+        }
+        page.push_str("\n## Candidate Topics\n");
+        if source.candidate_topic_hints.is_empty() {
+            page.push_str("_None_\n");
+        } else {
+            for hint in &source.candidate_topic_hints {
+                let citations = hint
+                    .citations
+                    .iter()
+                    .map(|reference| format!("`{}`", reference.chunk_id))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                page.push_str(&format!(
+                    "- `{}`: {} (confidence {:.2}, lifecycle {}, evidence {})\n",
+                    hint.candidate_topic_id,
+                    hint.title,
+                    hint.confidence,
+                    hint.lifecycle_status,
+                    citations,
+                ));
+            }
         }
     }
     page.push_str("\n## Related Wiki Pages\n");

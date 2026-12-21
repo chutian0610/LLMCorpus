@@ -382,6 +382,10 @@ type SourceView = {
     promoted_assertion_id: string | null;
   }[];
   chunks: { chunk_id: string; ordinal: number; heading_path: string[] }[];
+  primary_area_id?: string | null;
+  topics?: string[];
+  candidate_area_hints?: CandidateAreaSummary[];
+  candidate_topic_hints?: CandidateTopicSummary[];
 };
 
 type ChunkView = {
@@ -396,6 +400,58 @@ type ChunkView = {
     readable_raw: { raw_id: string; original_filename: string; manifest_path: string } | null;
     original_raw: { raw_id: string; original_filename: string; manifest_path: string } | null;
   } | null;
+};
+
+type AreaLineage = {
+  candidate_area_id: string;
+  source_id: string;
+  extraction_record_id: string;
+  confidence: number;
+  promoted_at: string;
+};
+
+type AreaView = {
+  area_id: string;
+  title: string;
+  aliases: string[];
+  status: string;
+  sensitivity: string;
+  inclusion_criteria: string;
+  related_pages: { object_id: string; title: string }[];
+  candidate_lineage: AreaLineage[];
+  history: string[];
+  file_path: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type CandidateAreaSummary = {
+  candidate_area_id: string;
+  title: string;
+  aliases: string[];
+  confidence: number;
+  inclusion_criteria: string;
+  lifecycle_status: string;
+  promoted_area_id: string | null;
+  citations: CitationAnchor[];
+  source_id: string;
+  extraction_record_id: string;
+};
+
+type CandidateTopicSummary = {
+  candidate_topic_id: string;
+  title: string;
+  confidence: number;
+  lifecycle_status: string;
+  citations: CitationAnchor[];
+  source_id: string;
+  extraction_record_id: string;
+};
+
+type AreaCatalog = {
+  areas: AreaView[];
+  candidate_areas: CandidateAreaSummary[];
+  candidate_topics: CandidateTopicSummary[];
 };
 
 type ApiEnvelope<T> = {
@@ -539,6 +595,9 @@ export default function App() {
   const [queryTerm, setQueryTerm] = useState("");
   const [feedbackAction, setFeedbackAction] = useState("new_claim");
   const [feedbackText, setFeedbackText] = useState("");
+  const [assignmentObjectId, setAssignmentObjectId] = useState("");
+  const [assignmentAreaId, setAssignmentAreaId] = useState("");
+  const [assignmentTopics, setAssignmentTopics] = useState("");
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
@@ -660,6 +719,21 @@ export default function App() {
     queryKey: ["candidate-relationships", submittedToken],
     retry: false,
   });
+  const areasQuery = useQuery({
+    enabled: submittedToken.length > 0,
+    queryFn: async (): Promise<AreaCatalog> => {
+      const payload = await fetchEnvelope<AreaCatalog>(
+        "/api/v1/areas",
+        submittedToken,
+      );
+      const catalog = payload.data;
+      return catalog && Array.isArray(catalog.areas)
+        ? catalog
+        : { areas: [], candidate_areas: [], candidate_topics: [] };
+    },
+    queryKey: ["areas", submittedToken],
+    retry: false,
+  });
   const graphQuery = useQuery({
     enabled: submittedToken.length > 0 && submittedGraphRoot.length > 0,
     queryFn: async (): Promise<GraphView | null> => {
@@ -689,6 +763,7 @@ export default function App() {
     await queryClient.invalidateQueries({ queryKey: ["proposals"] });
     await queryClient.invalidateQueries({ queryKey: ["assertions"] });
     await queryClient.invalidateQueries({ queryKey: ["sources"] });
+    await queryClient.invalidateQueries({ queryKey: ["areas"] });
   };
   const queryMutation = useMutation({
     mutationFn: async (): Promise<QueryRun> => {
@@ -820,6 +895,18 @@ export default function App() {
     },
     onSuccess: refreshKnowledge,
   });
+  const createAreaProposalMutation = useMutation({
+    mutationFn: async (request: Record<string, unknown>) => {
+      const payload = await fetchEnvelope<Proposal>(
+        "/api/v1/proposals",
+        submittedToken,
+        "POST",
+        request,
+      );
+      return payload.data as Proposal;
+    },
+    onSuccess: refreshKnowledge,
+  });
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -925,6 +1012,142 @@ export default function App() {
             <p>None</p>
           </article>
         ))}
+      </section>
+      <section>
+        <h2>Areas</h2>
+        {areasQuery.isError ? (
+          <pre role="alert">{String(areasQuery.error)}</pre>
+        ) : null}
+        <h3>Confirmed Areas</h3>
+        {(areasQuery.data?.areas ?? []).length === 0 ? (
+          <p>No confirmed Areas</p>
+        ) : null}
+        {(areasQuery.data?.areas ?? []).map((area) => (
+          <article key={area.area_id}>
+            <h4>{area.title}</h4>
+            <span>{`Confirmed Area ${area.area_id}`}</span>
+            <span>{`Status ${area.status}`}</span>
+            <span>{`Aliases ${area.aliases.join(", ") || "none"}`}</span>
+            <span>{`File ${area.file_path}`}</span>
+            <h5>Inclusion criteria</h5>
+            <p>{area.inclusion_criteria || "None"}</p>
+            <h5>Related pages</h5>
+            <ul>
+              {area.related_pages.map((page) => (
+                <li key={page.object_id}>{`${page.object_id} ${page.title}`}</li>
+              ))}
+            </ul>
+            <h5>History</h5>
+            <ul>
+              {area.history.map((entry) => (
+                <li key={entry}>{entry}</li>
+              ))}
+            </ul>
+            <h5>Candidate lineage</h5>
+            {area.candidate_lineage.map((lineage) => (
+              <span key={lineage.candidate_area_id}>
+                {`${lineage.candidate_area_id} ${lineage.source_id}`}
+              </span>
+            ))}
+          </article>
+        ))}
+        <h3>Candidate Area hints</h3>
+        {(areasQuery.data?.candidate_areas ?? []).length === 0 ? (
+          <p>No candidate Area hints</p>
+        ) : null}
+        {(areasQuery.data?.candidate_areas ?? []).map((hint) => (
+          <article key={hint.candidate_area_id}>
+            <h4>{hint.title}</h4>
+            <span>{`Candidate hint ${hint.candidate_area_id}`}</span>
+            <span>{`Status ${hint.lifecycle_status}`}</span>
+            <span>{`Confidence ${hint.confidence.toFixed(2)}`}</span>
+            <span>{`Source ${hint.source_id}`}</span>
+            <span>{`Extraction ${hint.extraction_record_id}`}</span>
+            <span>{`Aliases ${hint.aliases.join(", ") || "none"}`}</span>
+            <span>
+              {`Promoted ${hint.promoted_area_id ?? "not confirmed"}`}
+            </span>
+            <p>{hint.inclusion_criteria}</p>
+            {PROMOTABLE_RELATIONSHIP_STATUSES.includes(hint.lifecycle_status) ? (
+              <button
+                onClick={() =>
+                  createAreaProposalMutation.mutate({
+                    kind: "candidate_area_promotion",
+                    candidate_area_id: hint.candidate_area_id,
+                    actor: "local-user",
+                    reason: "Confirm this extraction hint as an Area.",
+                  })
+                }
+                type="button"
+              >
+                Propose Area
+              </button>
+            ) : null}
+          </article>
+        ))}
+        <h3>Candidate Topic hints</h3>
+        {(areasQuery.data?.candidate_topics ?? []).length === 0 ? (
+          <p>No candidate Topic hints</p>
+        ) : null}
+        {(areasQuery.data?.candidate_topics ?? []).map((hint) => (
+          <article key={hint.candidate_topic_id}>
+            <span>{`Candidate hint ${hint.candidate_topic_id}`}</span>
+            <span>{hint.title}</span>
+            <span>{`Status ${hint.lifecycle_status}`}</span>
+            <span>{`Confidence ${hint.confidence.toFixed(2)}`}</span>
+            <span>{`Source ${hint.source_id}`}</span>
+          </article>
+        ))}
+        <h3>Assign classification</h3>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            createAreaProposalMutation.mutate({
+              kind: "area_assignment",
+              object_id: assignmentObjectId,
+              primary_area_id: assignmentAreaId || null,
+              topics: assignmentTopics
+                .split(",")
+                .map((topic) => topic.trim())
+                .filter(Boolean),
+              actor: "local-user",
+              reason: "Review this Source or Wiki classification.",
+            });
+          }}
+        >
+          <label htmlFor="assignment-object">Object id</label>
+          <input
+            id="assignment-object"
+            onChange={(event) => setAssignmentObjectId(event.target.value)}
+            type="text"
+            value={assignmentObjectId}
+          />
+          <label htmlFor="assignment-area">Primary Area id</label>
+          <input
+            id="assignment-area"
+            onChange={(event) => setAssignmentAreaId(event.target.value)}
+            type="text"
+            value={assignmentAreaId}
+          />
+          <label htmlFor="assignment-topics">Topics</label>
+          <input
+            id="assignment-topics"
+            onChange={(event) => setAssignmentTopics(event.target.value)}
+            type="text"
+            value={assignmentTopics}
+          />
+          <button disabled={assignmentObjectId.trim().length === 0} type="submit">
+            Propose assignment
+          </button>
+        </form>
+        {createAreaProposalMutation.data ? (
+          <span>
+            {`Area proposal ${createAreaProposalMutation.data.proposal_id}`}
+          </span>
+        ) : null}
+        {createAreaProposalMutation.isError ? (
+          <pre role="alert">{String(createAreaProposalMutation.error)}</pre>
+        ) : null}
       </section>
       <section>
         <h2>Chunks</h2>
@@ -1279,6 +1502,12 @@ export default function App() {
             <span>{`Chunk Set ${(readQuery.data as SourceView).chunk_set_id}`}</span>
             <span>{`Original Raw ${(readQuery.data as SourceView).original_raw_id}`}</span>
             <span>{`Readable Raw ${(readQuery.data as SourceView).readable_raw_id}`}</span>
+            <span>
+              {`Primary Area ${(readQuery.data as SourceView).primary_area_id ?? "empty"}`}
+            </span>
+            <span>
+              {`Topics ${(readQuery.data as SourceView).topics?.join(", ") || "none"}`}
+            </span>
             <p>{(readQuery.data as SourceView).summary}</p>
             <h4>Key points</h4>
             {(readQuery.data as SourceView).key_points.map((point) => (
@@ -1291,6 +1520,22 @@ export default function App() {
                 <span>{`Lifecycle ${candidate.lifecycle_status}`}</span>
                 <span>{`Promoted ${candidate.promoted_assertion_id ?? "none"}`}</span>
                 <p>{candidate.text}</p>
+              </div>
+            ))}
+            <h4>Candidate Area hints</h4>
+            {(readQuery.data as SourceView).candidate_area_hints?.map((hint) => (
+              <div key={hint.candidate_area_id}>
+                <span>{`Candidate hint ${hint.candidate_area_id}`}</span>
+                <span>{`Status ${hint.lifecycle_status}`}</span>
+                <span>{hint.title}</span>
+              </div>
+            ))}
+            <h4>Candidate Topic hints</h4>
+            {(readQuery.data as SourceView).candidate_topic_hints?.map((hint) => (
+              <div key={hint.candidate_topic_id}>
+                <span>{`Candidate hint ${hint.candidate_topic_id}`}</span>
+                <span>{`Status ${hint.lifecycle_status}`}</span>
+                <span>{hint.title}</span>
               </div>
             ))}
             <h4>Chunks</h4>
@@ -1481,6 +1726,7 @@ export default function App() {
             Candidate relationship promotion
           </option>
           <option value="candidate_area_promotion">Candidate area promotion</option>
+          <option value="area_assignment">Area assignment</option>
           <option value="human_edit">Human edit</option>
           <option value="feedback_candidate">Feedback candidate</option>
           <option value="lifecycle_change">Lifecycle change</option>

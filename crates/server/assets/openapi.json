@@ -264,6 +264,50 @@
         }
       }
     },
+    "/api/v1/areas": {
+      "get": {
+        "operationId": "listAreas",
+        "summary": "Read confirmed Areas separately from Candidate Area and Topic hints",
+        "security": [{"bearerAuth": []}],
+        "responses": {
+          "200": {
+            "description": "Confirmed Area Pages, Candidate Area hints, and Candidate Topic hints",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "areas": {"type": "array", "items": {"type": "object"}},
+                    "candidate_areas": {"type": "array", "items": {"type": "object"}},
+                    "candidate_topics": {"type": "array", "items": {"type": "object"}}
+                  },
+                  "required": ["areas", "candidate_areas", "candidate_topics"]
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/areas/{area_id}": {
+      "get": {
+        "operationId": "getArea",
+        "summary": "Read one confirmed Area Page",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "area_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Area identity, status, aliases, criteria, related pages, history, and lineage"
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"}
+        }
+      }
+    },
     "/api/v1/proposals": {
       "get": {
         "operationId": "listProposals",
@@ -271,7 +315,7 @@
         "security": [{"bearerAuth": []}],
         "parameters": [
           {"name": "status", "in": "query", "required": false, "schema": {"type": "string", "enum": ["drafted", "proposed", "approved", "applied", "rejected", "failed", "obsolete"]}},
-          {"name": "kind", "in": "query", "required": false, "schema": {"type": "string", "enum": ["candidate_assertion_promotion", "candidate_relationship_promotion", "candidate_area_promotion", "human_edit", "feedback_candidate", "lifecycle_change"]}}
+          {"name": "kind", "in": "query", "required": false, "schema": {"type": "string", "enum": ["candidate_assertion_promotion", "candidate_relationship_promotion", "candidate_area_promotion", "area_assignment", "human_edit", "feedback_candidate", "lifecycle_change"]}}
         ],
         "responses": {
           "200": {"description": "Derived Change Proposals"},
@@ -281,7 +325,7 @@
       },
       "post": {
         "operationId": "createProposal",
-        "summary": "Draft one candidate assertion promotion proposal",
+        "summary": "Draft an assertion, relationship, Area promotion, or classification assignment proposal",
         "security": [{"bearerAuth": []}],
         "responses": {
           "201": {"description": "The drafted Change Proposal"},

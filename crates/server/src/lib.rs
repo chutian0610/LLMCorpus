@@ -9,8 +9,9 @@ use axum::{
 use std::{path::PathBuf, sync::Arc};
 
 use llmcorpus_core::{
-    CandidatePromotionRequest, CandidateRelationshipPromotionRequest, Config, ExtractionService,
-    FeedbackService, GraphRequest, HumanEditService, KnowledgeIndex, OpenAiCompatibleModelClient,
+    AreaAssignmentRequest, CandidateAreaPromotionRequest, CandidatePromotionRequest,
+    CandidateRelationshipPromotionRequest, Config, ExtractionService, FeedbackService,
+    GraphRequest, HumanEditService, KnowledgeIndex, OpenAiCompatibleModelClient,
     OpenAiCompatibleQueryModelClient, ProposalError, ProposalKind, ProposalService, ProposalStatus,
     QueryRequest, QueryService, RawIngestionService, ReadingService, RuntimeStore, SearchQuery,
     Sensitivity, build_graph,
@@ -63,6 +64,11 @@ pub struct CreateProposalRequest {
     pub kind: String,
     pub candidate_id: Option<String>,
     pub candidate_relationship_id: Option<String>,
+    pub candidate_area_id: Option<String>,
+    pub target_area_id: Option<String>,
+    pub object_id: Option<String>,
+    pub primary_area_id: Option<String>,
+    pub topics: Option<Vec<String>>,
     pub target_page_id: Option<String>,
     pub new_page_title: Option<String>,
     pub reason: Option<String>,
@@ -319,6 +325,8 @@ pub fn create_router_with_query(
             post(reject_proposal),
         )
         .route("/api/v1/assertions", get(assertions))
+        .route("/api/v1/areas", get(areas))
+        .route("/api/v1/areas/{area_id}", get(area))
         .route("/api/v1/search", get(search))
         .route("/api/v1/objects/{object_id}", get(object))
         .route("/api/v1/pages/{page_id}", get(page))
@@ -948,6 +956,62 @@ async fn create_proposal(
     State(state): State<AppState>,
     Json(request): Json<CreateProposalRequest>,
 ) -> Response {
+    if request.kind == ProposalKind::CandidateAreaPromotion.as_str() {
+        let Some(candidate_area_id) = request.candidate_area_id.clone() else {
+            return error_response(
+                "CANDIDATE_AREA_REQUIRED",
+                "an area promotion needs a candidate_area_id",
+                StatusCode::BAD_REQUEST,
+            );
+        };
+        let result =
+            state
+                .proposals
+                .create_candidate_area_promotion(CandidateAreaPromotionRequest {
+                    candidate_area_id,
+                    target_area_id: request.target_area_id.clone(),
+                    reason: request.reason.clone(),
+                    actor: request
+                        .actor
+                        .clone()
+                        .unwrap_or_else(|| "local-user".to_string()),
+                });
+        return match result {
+            Ok(proposal) => envelope(
+                json!({ "data": proposal, "error": Value::Null }),
+                StatusCode::CREATED,
+            ),
+            Err(error) => proposal_error(&error),
+        };
+    }
+    if request.kind == ProposalKind::AreaAssignment.as_str() {
+        let Some(object_id) = request.object_id.clone() else {
+            return error_response(
+                "CLASSIFICATION_OBJECT_REQUIRED",
+                "an area assignment needs an object_id",
+                StatusCode::BAD_REQUEST,
+            );
+        };
+        let result = state
+            .proposals
+            .create_area_assignment(AreaAssignmentRequest {
+                object_id,
+                primary_area_id: request.primary_area_id.clone(),
+                topics: request.topics.clone().unwrap_or_default(),
+                reason: request.reason.clone(),
+                actor: request
+                    .actor
+                    .clone()
+                    .unwrap_or_else(|| "local-user".to_string()),
+            });
+        return match result {
+            Ok(proposal) => envelope(
+                json!({ "data": proposal, "error": Value::Null }),
+                StatusCode::CREATED,
+            ),
+            Err(error) => proposal_error(&error),
+        };
+    }
     if request.kind == ProposalKind::CandidateRelationshipPromotion.as_str() {
         let Some(candidate_relationship_id) = request.candidate_relationship_id.clone() else {
             return error_response(
@@ -1190,6 +1254,39 @@ async fn assertions(State(state): State<AppState>) -> Response {
     }
 }
 
+async fn areas(State(state): State<AppState>) -> Response {
+    match state.reading.areas() {
+        Ok(catalog) => envelope(
+            json!({ "data": catalog, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Err(error) => error_response(
+            "AREAS_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
+async fn area(State(state): State<AppState>, Path(area_id): Path<String>) -> Response {
+    match state.reading.area(&area_id) {
+        Ok(Some(area)) => envelope(
+            json!({ "data": area, "error": Value::Null }),
+            StatusCode::OK,
+        ),
+        Ok(None) => error_response(
+            "AREA_NOT_FOUND",
+            "the confirmed Area does not exist",
+            StatusCode::NOT_FOUND,
+        ),
+        Err(error) => error_response(
+            "AREA_UNAVAILABLE",
+            &error.to_string(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+    }
+}
+
 pub fn system_status(
     config: &Config,
     store: &RuntimeStore,
@@ -1301,6 +1398,11 @@ fn proposal_error(error: &ProposalError) -> Response {
         ),
         ProposalError::CandidateRelationship { .. } => error_response(
             "CANDIDATE_RELATIONSHIP_INVALID",
+            &error.to_string(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        ProposalError::CandidateArea { .. } => error_response(
+            "CANDIDATE_AREA_INVALID",
             &error.to_string(),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
