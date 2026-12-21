@@ -242,6 +242,14 @@ fn cli_initializes_reports_status_and_doctor() {
         let output = process.output().unwrap();
         assert!(output.status.success(), "{command:?} {output:?}");
     }
+    let doctor = std::process::Command::new(&binary)
+        .args(["doctor", "--path"])
+        .arg(&repository)
+        .arg("--json")
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert_eq!(report["data"]["task_dead_letter"], 0);
 
     let rebuild = std::process::Command::new(&binary)
         .args(["rebuild-index", "--path"])

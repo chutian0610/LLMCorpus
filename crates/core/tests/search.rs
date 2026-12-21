@@ -1,11 +1,24 @@
-use std::{path::PathBuf, time::Instant};
+use std::{fs, path::PathBuf, time::Instant};
 
 use llmcorpus_core::{
     AssertionBlock, ChunkSetManifest, Config, KnowledgeIndex, RawOrigin, RawRecord, ReadingService,
     RuntimeStore, SearchQuery, SourceRecord, StableId, WikiPageDocument, WikiPageSource,
     initialize_repository, parse_wiki_page, render_source_page, render_wiki_page,
 };
+use serde_json::Value;
 use tempfile::TempDir;
+
+#[derive(serde::Serialize)]
+struct PerformanceBaseline {
+    fixture_source_count: usize,
+    query_count: usize,
+    p50_seconds: f64,
+    p95_seconds: f64,
+    p99_seconds: f64,
+    measured_at: String,
+    machine_platform: String,
+    logical_cpus: usize,
+}
 
 struct TestSystem {
     _workspace: TempDir,
@@ -417,6 +430,35 @@ fn a_hundred_source_fixture_keeps_the_search_latency_under_two_seconds() {
         "search latency over {} queries: P50 {p50:.3}s P95 {p95:.3}s P99 {p99:.3}s",
         samples.len()
     );
+    let baseline_directory =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/performance");
+    fs::create_dir_all(&baseline_directory).unwrap();
+    let baseline_directory = baseline_directory.canonicalize().unwrap();
+    let baseline = PerformanceBaseline {
+        fixture_source_count: 100,
+        query_count: samples.len(),
+        p50_seconds: p50,
+        p95_seconds: p95,
+        p99_seconds: p99,
+        measured_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        machine_platform: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
+        logical_cpus: std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or_default(),
+    };
+    let baseline_path = baseline_directory.join("search-baseline.json");
+    fs::write(
+        &baseline_path,
+        serde_json::to_vec_pretty(&baseline).unwrap(),
+    )
+    .unwrap();
+    let recorded: Value =
+        serde_json::from_str(&fs::read_to_string(&baseline_path).unwrap()).unwrap();
+    assert_eq!(recorded["fixture_source_count"], 100);
+    assert_eq!(recorded["query_count"], samples.len());
+    assert_eq!(recorded["machine_platform"], baseline.machine_platform);
+    assert!(recorded["logical_cpus"].as_u64().unwrap() > 0);
+    assert!(recorded["p95_seconds"].as_f64().is_some());
     assert!(
         p95 < 2.0,
         "the search P95 must stay below two seconds: {p95:.3}s"
