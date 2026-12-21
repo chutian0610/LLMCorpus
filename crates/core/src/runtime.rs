@@ -13,7 +13,7 @@ use crate::repo::{ConfigError, other_error};
 
 const DATABASE_FILE: &str = "index.sqlite3";
 const LOCK_FILE: &str = "daemon.lock";
-pub const RUNTIME_SCHEMA_VERSION: i32 = 9;
+pub const RUNTIME_SCHEMA_VERSION: i32 = 10;
 
 const AREA_CLASSIFICATION_COLUMNS_SQL: &str = r#"
                     ALTER TABLE sources ADD COLUMN primary_area_id TEXT;
@@ -270,6 +270,13 @@ const FEEDBACK_SCHEMA_SQL: &str = r#"
                         ON feedback_extractions(interaction_id, started_at);
 "#;
 
+const DISPUTE_SCHEMA_SQL: &str = r#"
+                    CREATE TABLE IF NOT EXISTS disputes (
+                        dispute_id TEXT PRIMARY KEY,
+                        document_json TEXT NOT NULL
+                    );
+"#;
+
 #[derive(Clone)]
 pub struct RuntimeStore {
     pub(crate) runtime_home: PathBuf,
@@ -356,7 +363,8 @@ impl RuntimeStore {
                     {relationship_schema}
                     {query_schema}
                     {feedback_schema}
-                    PRAGMA user_version = 9;
+                    {dispute_schema}
+                    PRAGMA user_version = 10;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
@@ -364,6 +372,7 @@ impl RuntimeStore {
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
                     feedback_schema = FEEDBACK_SCHEMA_SQL,
+                    dispute_schema = DISPUTE_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 1 || found == 2 {
@@ -414,7 +423,8 @@ impl RuntimeStore {
                     {relationship_schema}
                     {query_schema}
                     {feedback_schema}
-                    PRAGMA user_version = 9;
+                    {dispute_schema}
+                    PRAGMA user_version = 10;
                     "#,
                     source_and_extraction_schema = SOURCE_AND_EXTRACTION_SCHEMA_SQL,
                     promotion_schema = PROMOTION_SCHEMA_SQL,
@@ -422,6 +432,7 @@ impl RuntimeStore {
                     relationship_schema = RELATIONSHIP_SCHEMA_SQL,
                     query_schema = QUERY_SCHEMA_SQL,
                     feedback_schema = FEEDBACK_SCHEMA_SQL,
+                    dispute_schema = DISPUTE_SCHEMA_SQL,
                 ))
                 .map_err(other_error)?;
         } else if found == 3 {
@@ -540,10 +551,30 @@ impl RuntimeStore {
             connection
                 .execute("PRAGMA user_version = 9", [])
                 .map_err(other_error)?;
-        } else if found != RUNTIME_SCHEMA_VERSION {
+        } else if found != 9 && found != RUNTIME_SCHEMA_VERSION {
             return Err(ConfigError::Other(anyhow::anyhow!(
                 "runtime schema version {found} is incompatible; migrate or rebuild the runtime index"
             )));
+        }
+
+        let current: i32 = connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(other_error)?;
+        if current < RUNTIME_SCHEMA_VERSION {
+            connection
+                .execute_batch(DISPUTE_SCHEMA_SQL)
+                .map_err(other_error)?;
+            connection
+                .execute(
+                    "UPDATE schema_metadata
+                     SET application_schema_version = ?1, migration_name = 'add-dispute-projections'
+                     WHERE id = 1",
+                    [RUNTIME_SCHEMA_VERSION],
+                )
+                .map_err(other_error)?;
+            connection
+                .execute("PRAGMA user_version = ?1", [RUNTIME_SCHEMA_VERSION])
+                .map_err(other_error)?;
         }
 
         Ok(Self {
@@ -584,7 +615,7 @@ impl RuntimeStore {
         let connection = self.connection.lock().map_err(|_| lock_error())?;
         connection
             .execute_batch(
-                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM objects; DELETE FROM search_documents; DELETE FROM search_fts; DELETE FROM candidates; DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
+                "DELETE FROM proposals; DELETE FROM assertions; DELETE FROM objects; DELETE FROM search_documents; DELETE FROM search_fts; DELETE FROM candidates; DELETE FROM disputes; DELETE FROM extraction_records; DELETE FROM sources; DELETE FROM chunks; DELETE FROM chunk_sets; DELETE FROM ingestion_tasks; DELETE FROM raws;",
             )
             .map_err(other_error)?;
         Ok(())

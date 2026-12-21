@@ -315,7 +315,7 @@
         "security": [{"bearerAuth": []}],
         "parameters": [
           {"name": "status", "in": "query", "required": false, "schema": {"type": "string", "enum": ["drafted", "proposed", "approved", "applied", "rejected", "failed", "obsolete"]}},
-          {"name": "kind", "in": "query", "required": false, "schema": {"type": "string", "enum": ["candidate_assertion_promotion", "candidate_relationship_promotion", "candidate_area_promotion", "area_assignment", "human_edit", "feedback_candidate", "lifecycle_change"]}}
+          {"name": "kind", "in": "query", "required": false, "schema": {"type": "string", "enum": ["candidate_assertion_promotion", "candidate_relationship_promotion", "candidate_area_promotion", "area_assignment", "dispute_creation", "dispute_resolution", "human_edit", "feedback_candidate", "lifecycle_change"]}}
         ],
         "responses": {
           "200": {"description": "Derived Change Proposals"},
@@ -392,6 +392,37 @@
         "responses": {
           "200": {"description": "Derived canonical Assertions"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/disputes": {
+      "get": {
+        "operationId": "listDisputes",
+        "summary": "List Dispute Pages with controlled lifecycle state",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "status", "in": "query", "required": false, "schema": {"type": "string", "enum": ["open", "resolving", "resolved", "obsolete"]}}
+        ],
+        "responses": {
+          "200": {"description": "Dispute identity, sides, citations, conflict evidence, resolution, and history"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "500": {"$ref": "#/components/responses/InternalServerError"}
+        }
+      }
+    },
+    "/api/v1/disputes/{dispute_id}": {
+      "get": {
+        "operationId": "getDispute",
+        "summary": "Read one enriched Dispute Page with both side Assertions",
+        "security": [{"bearerAuth": []}],
+        "parameters": [
+          {"name": "dispute_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Dispute identity, enriched sides, citations, conflict evidence, resolution, and history"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "500": {"$ref": "#/components/responses/InternalServerError"}
         }
       }

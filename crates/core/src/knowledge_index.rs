@@ -5,9 +5,8 @@ use serde::Serialize;
 use crate::{
     areas::list_area_documents,
     chunks::content_hash,
-    config::Sensitivity,
+    disputes::{DISPUTE_OUTCOMES, DISPUTE_STATUSES, list_dispute_documents},
     extraction::SourceManifest,
-    markdown::split_frontmatter,
     proposals::{AssertionRecord, CandidateRecord, ObjectRecord},
     reading::source_documents,
     repo::{ConfigError, other_error, relative_path},
@@ -225,7 +224,7 @@ impl KnowledgeIndex {
         Ok(())
     }
 
-    /// Indexes every Relationship Record of the Knowledge Base.
+    /// Indexes every Relationship Record and Dispute Page of the Knowledge Base.
     fn index_relationship_records(&self) -> Result<(), ConfigError> {
         self.store.clear_relationship_projections()?;
         for relationship in
@@ -270,79 +269,97 @@ impl KnowledgeIndex {
     }
 
     fn index_area_and_dispute_pages(&self) -> Result<(), ConfigError> {
-        for (directory, object_type) in [("disputes", "dispute_page")] {
-            let path = self.repository.join(directory);
-            if !path.exists() {
-                continue;
+        self.store.clear_dispute_projections()?;
+        let assertion_ids: std::collections::HashSet<String> = self
+            .store
+            .list_assertions()?
+            .into_iter()
+            .map(|assertion| assertion.assertion_id)
+            .collect();
+        for dispute in list_dispute_documents(&self.repository)? {
+            if !DISPUTE_STATUSES.contains(&dispute.frontmatter.status.as_str()) {
+                return Err(other_error(format!(
+                    "Dispute {} has status {} outside the controlled lifecycle",
+                    dispute.frontmatter.dispute_id, dispute.frontmatter.status
+                )));
             }
-            let mut paths = Vec::new();
-            for entry in std::fs::read_dir(&path).map_err(other_error)? {
-                let entry_path = entry.map_err(other_error)?.path();
-                if entry_path
-                    .extension()
-                    .is_some_and(|extension| extension == "md")
-                {
-                    paths.push(entry_path);
+            if let Some(resolution) = &dispute.frontmatter.resolution
+                && !DISPUTE_OUTCOMES.contains(&resolution.as_str())
+            {
+                return Err(other_error(format!(
+                    "Dispute {} has outcome {} outside the controlled vocabulary",
+                    dispute.frontmatter.dispute_id, resolution
+                )));
+            }
+            if dispute.frontmatter.citations.is_empty() {
+                return Err(other_error(format!(
+                    "Dispute {} requires at least one citation",
+                    dispute.frontmatter.dispute_id
+                )));
+            }
+            for side in [
+                &dispute.frontmatter.side_a_assertion_id,
+                &dispute.frontmatter.side_b_assertion_id,
+            ] {
+                if !assertion_ids.contains(side) {
+                    return Err(other_error(format!(
+                        "Dispute {} references unknown assertion {side}",
+                        dispute.frontmatter.dispute_id
+                    )));
                 }
             }
-            paths.sort();
-            for file in paths {
-                let markdown = std::fs::read_to_string(&file).map_err(other_error)?;
-                let Ok((frontmatter, body)) = split_frontmatter(&markdown) else {
-                    continue;
-                };
-                let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(frontmatter) else {
-                    continue;
-                };
-                let object_id = file
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let title = value
-                    .get("title")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or(&object_id)
-                    .to_string();
-                let status = value
-                    .get("status")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("active")
-                    .to_string();
-                let sensitivity = value
-                    .get("sensitivity")
-                    .and_then(|value| value.as_str())
-                    .and_then(Sensitivity::parse)
-                    .unwrap_or(Sensitivity::LocalOnly);
-                let updated_at = value
-                    .get("updated_at")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_string();
-                self.store.save_object(&ObjectRecord {
-                    object_id: object_id.clone(),
-                    object_type: object_type.to_string(),
-                    file_path: relative_path(&self.repository, &file),
-                    title: title.clone(),
-                    status: status.clone(),
-                    sensitivity: Some(sensitivity),
-                    updated_at: updated_at.clone(),
-                    content_hash: content_hash(markdown.as_bytes()),
-                })?;
-                self.store.upsert_search_document(&SearchDocument {
-                    object_id,
-                    object_type: object_type.to_string(),
-                    title,
-                    body: body.trim().to_string(),
-                    sensitivity,
-                    lifecycle_status: status,
-                    page_id: None,
-                    source_id: None,
-                    area_id: None,
-                    topics: Vec::new(),
-                    evidence_chunk_ids: Vec::new(),
-                    updated_at,
-                })?;
+            for citation in &dispute.frontmatter.citations {
+                self.store
+                    .validate_citations(std::slice::from_ref(citation))
+                    .map_err(|error| {
+                        other_error(format!(
+                            "Dispute {} citation {} does not resolve: {error}",
+                            dispute.frontmatter.dispute_id, citation.chunk_id
+                        ))
+                    })?;
             }
+            let dispute_path = crate::disputes::dispute_page_path(
+                &self.repository,
+                &dispute.frontmatter.dispute_id,
+            );
+            let markdown = std::fs::read_to_string(&dispute_path).map_err(other_error)?;
+            self.store.save_object(&ObjectRecord {
+                object_id: dispute.frontmatter.dispute_id.clone(),
+                object_type: "dispute_page".to_string(),
+                file_path: relative_path(&self.repository, &dispute_path),
+                title: dispute.frontmatter.title.clone(),
+                status: dispute.frontmatter.status.clone(),
+                sensitivity: Some(dispute.frontmatter.sensitivity),
+                updated_at: dispute.frontmatter.updated_at.clone(),
+                content_hash: content_hash(markdown.as_bytes()),
+            })?;
+            self.store
+                .save_dispute(&crate::dispute_index::DisputeRecord {
+                    dispute_id: dispute.frontmatter.dispute_id.clone(),
+                    document: dispute.clone(),
+                })?;
+            self.store.upsert_search_document(&SearchDocument {
+                object_id: dispute.frontmatter.dispute_id.clone(),
+                object_type: "dispute_page".to_string(),
+                title: dispute.frontmatter.title.clone(),
+                body: format!(
+                    "{}\n{}\n{}\n{}",
+                    dispute.conflict, dispute.evidence, dispute.temporal_scope, dispute.resolution
+                ),
+                sensitivity: dispute.frontmatter.sensitivity,
+                lifecycle_status: dispute.frontmatter.status.clone(),
+                page_id: None,
+                source_id: None,
+                area_id: None,
+                topics: Vec::new(),
+                evidence_chunk_ids: dispute
+                    .frontmatter
+                    .citations
+                    .iter()
+                    .map(|citation| citation.chunk_id.clone())
+                    .collect(),
+                updated_at: dispute.frontmatter.updated_at.clone(),
+            })?;
         }
         for area in list_area_documents(&self.repository)? {
             let area_path =

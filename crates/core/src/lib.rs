@@ -1,6 +1,8 @@
 pub mod areas;
 pub mod chunks;
 pub mod config;
+pub mod dispute_index;
+pub mod disputes;
 pub mod edits;
 pub mod extraction;
 pub mod feedback;
@@ -34,6 +36,11 @@ pub use config::{
     QueryAgentFramework, RuntimeConfig, Sensitivity, SensitivityConfig, SyncConfig, TasksConfig,
     ToolConfig, ToolsConfig, WebDavConfig,
 };
+pub use disputes::{
+    DISPUTE_ID_PREFIX, DISPUTE_OUTCOMES, DISPUTE_STATUSES, DisputePageDocument,
+    DisputePageFrontmatter, dispute_page_path, list_dispute_documents, parse_dispute_page,
+    render_dispute_page,
+};
 pub use edits::{
     ASSERTION_STATUSES, EditError, EditObservation, EditOutcome, EditScanReport, EditState,
     EditValidation, HumanEditService, OBJECT_STATUSES, QuarantineRecord, ValidationProblem,
@@ -56,9 +63,11 @@ pub use knowledge_index::{KnowledgeIndex, RebuildReport};
 pub use proposals::{
     ApplicationResult, ApplyFault, AreaAssignmentRequest, AssertionRecord,
     CandidateAreaPromotionRequest, CandidatePromotionRequest, CandidateRecord,
-    CandidateRelationshipPromotionRequest, HumanEditRequest, ObjectRecord, ProposalApplication,
-    ProposalApplicationOutcome, ProposalDocument, ProposalError, ProposalFrontmatter, ProposalKind,
-    ProposalRecord, ProposalService, ProposalStatus, ProposalTarget, ProposalView,
+    CandidateRelationshipPromotionRequest, DisputeCreationRequest, DisputeResolutionOutcome,
+    DisputeResolutionRequest, DisputeSynthesisAssertion, DisputeTargetStatus, HumanEditRequest,
+    ObjectRecord, ProposalApplication, ProposalApplicationOutcome, ProposalDocument, ProposalError,
+    ProposalFrontmatter, ProposalKind, ProposalRecord, ProposalService, ProposalStatus,
+    ProposalTarget, ProposalView,
 };
 pub use query::{
     OpenAiCompatibleQueryModelClient, QueryModelClient, QueryModelResponse, QueryRequest,
@@ -66,7 +75,8 @@ pub use query::{
 };
 pub use reading::{
     AssertionView, CandidateRelationshipSummary, ChunkLineage, ChunkView, CitationAnchor,
-    ObjectView, PageView, RawManifestSummary, ReadingService, SourceView,
+    DisputeAssertionView, DisputeView, ObjectView, PageView, RawManifestSummary, ReadingService,
+    SourceView,
 };
 pub use relationships::{
     DEFAULT_GRAPH_DEPTH, DEFAULT_GRAPH_STATUSES, GRAPH_NODE_LIMIT, GraphEdge, GraphNode,
