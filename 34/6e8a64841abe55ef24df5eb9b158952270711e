@@ -1,0 +1,24 @@
+crates/core/tests/git_sync.rs
+  s_00dfe67c56b6f7::t_2369b6a1b458a3 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "346e8a64841abe55ef24df5eb9b158952270711e",
+  "prompts": {},
+  "sessions": {
+    "s_00dfe67c56b6f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27900-d9a1-7f70-ab60-282e5dee2d2c",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_099f5d656daf31": 28,
+    "t_2369b6a1b458a3": 28,
+    "t_e7164bbe279643": 28
+  }
+}
