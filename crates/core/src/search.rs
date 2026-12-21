@@ -164,6 +164,10 @@ pub fn effective_lifecycle(assertion_status: &str, page_status: &str) -> String 
 
 /// Turns a user query into an FTS5 match expression that cannot reach outside the index.
 pub fn to_match_expression(query: &str) -> Option<String> {
+    const MAX_QUERY_CHARS: usize = 2048;
+    if query.chars().count() > MAX_QUERY_CHARS {
+        return None;
+    }
     let terms = query
         .split(|character: char| !character.is_alphanumeric())
         .filter(|term| !term.is_empty())

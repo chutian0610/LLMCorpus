@@ -1,3 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/server"]
+
+[workspace.dependencies]
+proptest = "1.6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

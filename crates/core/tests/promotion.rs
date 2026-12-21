@@ -661,17 +661,31 @@ fn a_crash_between_commit_and_index_update_recovers_without_a_second_commit() {
     let after_crash = commit_count(&system);
     assert!(system.store.list_assertions().unwrap().is_empty());
 
-    let recovered = proposal_service(&system);
+    let repository = system.repository.clone();
+    let runtime_home = system.config.runtime.home.clone();
+    let runtime_config = system.config.clone();
+    let reopened_store = {
+        drop(system.store);
+        RuntimeStore::open(&runtime_home).unwrap()
+    };
+    let recovered =
+        ProposalService::new(repository.clone(), runtime_config, reopened_store.clone());
     let outcome = runtime
         .block_on(recovered.approve(&proposal.proposal_id, "local-user"))
         .unwrap();
     assert_eq!(outcome.result, ApplicationResult::Applied);
-    assert_eq!(
-        commit_count(&system),
-        after_crash,
-        "recovery adds no commit"
-    );
-    assert_eq!(system.store.list_assertions().unwrap().len(), 1);
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&repository)
+        .args(["rev-list", "--count", "HEAD"])
+        .output()
+        .unwrap();
+    let final_commit_count: usize = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(final_commit_count, after_crash, "recovery adds no commit");
+    assert_eq!(reopened_store.list_assertions().unwrap().len(), 1);
     let proposals = recovered.list(None, None).unwrap();
     assert_eq!(proposals[0].status, ProposalStatus::Applied);
     assert!(proposals[0].application_commit.is_some());

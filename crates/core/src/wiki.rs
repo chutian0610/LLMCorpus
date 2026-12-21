@@ -153,6 +153,15 @@ pub fn parse_wiki_page(content: &str) -> Result<WikiPageDocument, ConfigError> {
         .map(|(_, content)| parse_assertion_blocks(content))
         .transpose()?
         .unwrap_or_default();
+    const MAX_ASSERTION_TEXT_CHARS: usize = 16_384;
+    for assertion in &assertions {
+        if assertion.text.chars().count() > MAX_ASSERTION_TEXT_CHARS {
+            return Err(other_error(format!(
+                "Assertion {} exceeds the {} character limit",
+                assertion.assertion_id, MAX_ASSERTION_TEXT_CHARS
+            )));
+        }
+    }
     let sources = sections
         .iter()
         .find(|(heading, _)| heading == SOURCES_SECTION)

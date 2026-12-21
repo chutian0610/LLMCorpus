@@ -104,7 +104,14 @@ impl KnowledgeIndex {
             report.wiki_page_count += 1;
             let search_documents = page_search_documents(&document);
             self.store.upsert_search_documents(&search_documents)?;
+            let mut assertion_ids = std::collections::HashSet::new();
             for assertion in &document.assertions {
+                if !assertion_ids.insert(assertion.assertion_id.as_str()) {
+                    return Err(other_error(format!(
+                        "Wiki Page {page_id} contains duplicate Assertion ID {}",
+                        assertion.assertion_id
+                    )));
+                }
                 let candidate = assertion
                     .candidate_id
                     .as_ref()

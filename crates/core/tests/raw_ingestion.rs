@@ -145,7 +145,7 @@ fn failed_uploads_retry_then_dead_letter_without_manifest() {
         test.repository.clone(),
         test.config(),
         test.store.clone(),
-        storage,
+        storage.clone(),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     for _ in 0..test.config().tasks.max_attempts {
@@ -175,7 +175,7 @@ fn captured_work_replays_without_duplicate_objects() {
         test.repository.clone(),
         test.config(),
         test.store.clone(),
-        storage,
+        storage.clone(),
     );
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let first = runtime.block_on(service.run_once()).unwrap();
@@ -193,11 +193,20 @@ fn captured_work_replays_without_duplicate_objects() {
     )
     .unwrap();
     test.store.reset_task_for_replay(&raw_id).unwrap();
-    let second = runtime.block_on(service.run_once()).unwrap();
+    let runtime_home = test.config().runtime.home;
+    let repository = test.repository.clone();
+    let runtime_config = test.config();
+    let reopened_store = {
+        drop(test.store);
+        RuntimeStore::open(&runtime_home).unwrap()
+    };
+    let reopened_service =
+        RawIngestionService::new(repository, runtime_config, reopened_store.clone(), storage);
+    let second = runtime.block_on(reopened_service.run_once()).unwrap();
     assert_eq!(second.resumed.len(), 1);
     assert_eq!(second.resumed[0].raw_id, raw_id);
     assert!(second.captured.is_empty());
-    assert_eq!(test.store.list_raws().unwrap().len(), 1);
+    assert_eq!(reopened_store.list_raws().unwrap().len(), 1);
 }
 
 #[test]
@@ -294,7 +303,7 @@ fn raw_manifests_rebuild_runtime_state_without_duplicate_authority() {
             workspace,
             repository.clone(),
             Config::load(&repository).unwrap(),
-            storage,
+            storage.clone(),
         )
     };
     let runtime_home = config.runtime.home.clone();
