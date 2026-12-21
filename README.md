@@ -8,6 +8,8 @@ architecture decisions.
 
 ## Development
 
+For installation and operational guidance, see `docs/release.md`.
+
 The CI gates run the same commands locally:
 
 ```bash

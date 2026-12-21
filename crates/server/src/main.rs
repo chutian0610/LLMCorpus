@@ -116,12 +116,18 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             let mut index = false;
             let mut lock = false;
             let mut model_reachable = false;
+            let mut dead_letter_task_count = 0_usize;
             if let Ok(config) = &config_result {
                 configuration = true;
                 if let Ok(store) = RuntimeStore::open(&config.runtime.home) {
                     index =
                         store.schema_version()? == llmcorpus_core::runtime::RUNTIME_SCHEMA_VERSION;
                     lock = DaemonLock::acquire(&config.runtime.home).is_ok();
+                    dead_letter_task_count = store
+                        .list_tasks()?
+                        .iter()
+                        .filter(|task| task.state == "dead_letter")
+                        .count();
                 }
                 model_reachable = model_endpoint_reachable(&config.model.endpoint);
             }
@@ -146,7 +152,7 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                     "configuration": configuration,
                     "index": index,
                     "index_freshness": if index { "ready" } else { "unavailable" },
-                    "task_dead_letter": "not_initialized",
+                    "task_dead_letter": dead_letter_task_count,
                     "lock_available": lock,
                     "schema_compatible": index,
                     "git": git,
@@ -172,6 +178,9 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                         "unreachable"
                     }
                 );
+            }
+            if !json {
+                println!("Dead-letter tasks: {dead_letter_task_count}");
             }
             if !configuration || !index {
                 anyhow::bail!("doctor found an unhealthy component");
