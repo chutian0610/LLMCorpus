@@ -1,0 +1,67 @@
+docs/release.md
+  s_00dfe67c56b6f7::t_05d6272705744c 73,90
+  s_00dfe67c56b6f7::t_74a209971076fa 1-72,74-89
+README.md
+  s_00dfe67c56b6f7::t_74a209971076fa 11-12
+crates/core/tests/release_readiness.rs
+  s_00dfe67c56b6f7::t_b1a45499bc72e2 2,33,124,127,181,228,314,348
+  s_00dfe67c56b6f7::t_39206b8364dbd3 131-134,249-254
+  s_00dfe67c56b6f7::t_08be676be3ae6b 211,340-346
+  s_00dfe67c56b6f7::t_2131957b8dbc27 1,3-22,24,26-27,29-32,34-123,125-126,128-130,135-136,138-178,180,182-198,200,202-204,206-210,212-227,229,231-248,255-282,284-290,296-313,315-323,325-326,328-339,349
+  s_00dfe67c56b6f7::t_d31eb7a0d7f33d 291-295
+  s_00dfe67c56b6f7::t_797fbf55bba7f3 347
+  s_00dfe67c56b6f7::t_48736846920528 23,25,28,137,179,199,201,205,230,283,324,327
+crates/server/tests/system_shell.rs
+  s_00dfe67c56b6f7::t_a2855a12abb985 245-252
+crates/core/tests/search.rs
+  s_00dfe67c56b6f7::t_af922e35212855 19,444
+  s_00dfe67c56b6f7::t_26a964c0426fd2 20,435,445-447,460
+  s_00dfe67c56b6f7::t_ae130d3cc1492e 8
+  s_00dfe67c56b6f7::t_d59db4deb4c31e 1,11-18,21-22,437-443,448-454,457-459,461
+  s_00dfe67c56b6f7::t_f52403436e2029 433-434
+  s_00dfe67c56b6f7::t_ff24a467fc41b6 455-456
+  s_00dfe67c56b6f7::t_05d6272705744c 436
+crates/server/src/main.rs
+  s_00dfe67c56b6f7::t_143695ec68a15b 127-130
+  s_00dfe67c56b6f7::t_b9b19615c7c078 182,184
+  s_00dfe67c56b6f7::t_05d6272705744c 119,126,155,183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "3dff248fc976c758c360971f16158dd678d2ee5f",
+  "prompts": {},
+  "sessions": {
+    "s_00dfe67c56b6f7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27900-d9a1-7f70-ab60-282e5dee2d2c",
+        "model": "zcode/GLM-5.3-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_05d6272705744c": 33,
+    "t_08be676be3ae6b": 33,
+    "t_143695ec68a15b": 33,
+    "t_1ed4adda10a493": 29,
+    "t_2131957b8dbc27": 33,
+    "t_26a964c0426fd2": 33,
+    "t_39206b8364dbd3": 33,
+    "t_48736846920528": 33,
+    "t_74a209971076fa": 33,
+    "t_797fbf55bba7f3": 33,
+    "t_a2855a12abb985": 33,
+    "t_ae130d3cc1492e": 33,
+    "t_af922e35212855": 33,
+    "t_b1a45499bc72e2": 33,
+    "t_b9b19615c7c078": 33,
+    "t_cffe708b46d201": 33,
+    "t_d31eb7a0d7f33d": 33,
+    "t_d59db4deb4c31e": 33,
+    "t_e17138668f8f35": 29,
+    "t_f52403436e2029": 33,
+    "t_ff24a467fc41b6": 33
+  }
+}
