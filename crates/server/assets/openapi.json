@@ -27,6 +27,78 @@
       }
     }
     ,
+    "/api/v1/setup/status": {
+      "get": {
+        "operationId": "getSetupStatus",
+        "summary": "Report whether the daemon is bound to a Knowledge Base",
+        "responses": {
+          "200": {
+            "description": "Setup status",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SetupStatusEnvelope"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/api/v1/setup/inspect": {
+      "get": {
+        "operationId": "inspectRepository",
+        "summary": "Inspect a candidate Knowledge Base path",
+        "parameters": [
+          {"name": "path", "in": "query", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {
+            "description": "Repository inspection",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/RepositoryInspectionEnvelope"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/api/v1/setup/session": {
+      "get": {
+        "operationId": "getSetupSession",
+        "summary": "Read the setup token of an unbound daemon",
+        "responses": {
+          "200": {
+            "description": "Setup session",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SetupSessionEnvelope"}}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/setup/knowledge-bases": {
+      "post": {
+        "operationId": "setupKnowledgeBase",
+        "summary": "Create or open a Knowledge Base and bind it",
+        "security": [{"bearerAuth": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/SetupKnowledgeBaseRequest"}}
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The bound Knowledge Base",
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SetupOutcomeEnvelope"}}
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
     "/api/v1/raw-inbox/scan": {
       "post": {
         "operationId": "scanRawInbox",
@@ -843,6 +915,30 @@
             "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
           }
         }
+      },
+      "BadRequest": {
+        "description": "The request is malformed",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The request did not come from the loopback interface",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
+          }
+        }
+      },
+      "Conflict": {
+        "description": "The Knowledge Base state conflicts with the request",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
+          }
+        }
       }
     },
     "schemas": {
@@ -1076,6 +1172,81 @@
         "properties": {
           "data": {"type": "null", "nullable": true},
           "error": {"$ref": "#/components/schemas/Error"}
+        }
+      },
+      "SetupStatusEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"$ref": "#/components/schemas/SetupStatus"},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "SetupStatus": {
+        "type": "object",
+        "required": ["bound"],
+        "properties": {
+          "bound": {"type": "boolean"},
+          "daemon_state": {"type": "string"},
+          "repository": {"type": "string"},
+          "default_model_endpoint": {"type": "string", "format": "uri"}
+        }
+      },
+      "RepositoryInspectionEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"$ref": "#/components/schemas/RepositoryInspection"},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "RepositoryInspection": {
+        "type": "object",
+        "required": ["path", "exists", "initialized", "inside_git_work_tree", "writable"],
+        "properties": {
+          "path": {"type": "string"},
+          "exists": {"type": "boolean"},
+          "initialized": {"type": "boolean"},
+          "inside_git_work_tree": {"type": "boolean"},
+          "writable": {"type": "boolean"}
+        }
+      },
+      "SetupSessionEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"$ref": "#/components/schemas/SetupSession"},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "SetupSession": {
+        "type": "object",
+        "required": ["token"],
+        "properties": {
+          "token": {"type": "string"}
+        }
+      },
+      "SetupOutcomeEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {"$ref": "#/components/schemas/SetupOutcome"},
+          "error": {"type": "null", "nullable": true}
+        }
+      },
+      "SetupOutcome": {
+        "type": "object",
+        "required": ["path", "runtime_home", "token"],
+        "properties": {
+          "path": {"type": "string"},
+          "runtime_home": {"type": "string"},
+          "token": {"type": "string"}
+        }
+      },
+      "SetupKnowledgeBaseRequest": {
+        "type": "object",
+        "required": ["action", "path"],
+        "properties": {
+          "action": {"type": "string", "enum": ["create", "open"]},
+          "path": {"type": "string"},
+          "model_endpoint": {"type": "string", "format": "uri", "nullable": true},
+          "runtime_home": {"type": "string", "nullable": true}
         }
       }
     }

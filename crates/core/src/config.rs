@@ -292,15 +292,7 @@ impl Config {
             ));
         }
 
-        let endpoint = Url::parse(&self.model.endpoint)
-            .map_err(|_| ConfigError::Invalid("model.endpoint must be a valid URL".into()))?;
-        let local_host = matches!(
-            endpoint.host_str(),
-            Some("127.0.0.1") | Some("localhost") | Some("::1")
-        );
-        if endpoint.scheme() != "http" || !local_host {
-            return Err(ConfigError::Invalid("model.endpoint must be local".into()));
-        }
+        validate_model_endpoint(&self.model.endpoint)?;
         if self.model.ingestion_model.trim().is_empty() || self.model.query_model.trim().is_empty()
         {
             return Err(ConfigError::Invalid("model names must not be empty".into()));
@@ -424,6 +416,35 @@ fn is_valid_env_name(name: &str) -> bool {
         && name
             .chars()
             .all(|char| char.is_ascii_alphanumeric() || char == '_')
+}
+
+/// The local OpenAI-compatible endpoint that a new Knowledge Base uses by default.
+pub const DEFAULT_MODEL_ENDPOINT: &str = "http://127.0.0.1:11434/v1";
+
+/// Refuses a model endpoint that is not a local OpenAI-compatible HTTP endpoint.
+pub fn validate_model_endpoint(endpoint: &str) -> Result<(), ConfigError> {
+    let endpoint = Url::parse(endpoint)
+        .map_err(|_| ConfigError::Invalid("model.endpoint must be a valid URL".into()))?;
+    let local_host = matches!(
+        endpoint.host_str(),
+        Some("127.0.0.1") | Some("localhost") | Some("::1")
+    );
+    if endpoint.scheme() != "http" || !local_host {
+        return Err(ConfigError::Invalid("model.endpoint must be local".into()));
+    }
+    Ok(())
+}
+
+/// Renders the default configuration of a new Knowledge Base.
+pub(crate) fn render_default_config(runtime_home: &str, model_endpoint: Option<&str>) -> String {
+    let rendered = DEFAULT_CONFIG_TEMPLATE.replace("{RUNTIME_HOME}", runtime_home);
+    match model_endpoint {
+        Some(endpoint) => rendered.replace(
+            &format!("endpoint = \"{DEFAULT_MODEL_ENDPOINT}\""),
+            &format!("endpoint = \"{endpoint}\""),
+        ),
+        None => rendered,
+    }
 }
 
 pub(crate) const DEFAULT_CONFIG_TEMPLATE: &str = r#"schema_version = 1

@@ -15,6 +15,10 @@ describe("raw residency and synchronization", () => {
   it("shows residency and runs a sync request", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url === "/api/v1/status") return envelope({ schema_version: 1, daemon_id: "test", index_ready: true });
       if (url === "/api/v1/raws") {
         return envelope([
@@ -67,7 +71,7 @@ describe("raw residency and synchronization", () => {
         <App />
       </QueryClientProvider>,
     );
-    await userEvent.type(screen.getByLabelText("Bearer token"), "token");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "token");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByText("Git sync diverged")).toBeInTheDocument();
     expect(screen.getByText("resident")).toBeInTheDocument();

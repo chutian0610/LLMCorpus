@@ -84,6 +84,10 @@ describe("search and reading", () => {
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url.startsWith("/api/v1/search")) return envelope(searchResults);
       if (url.startsWith("/api/v1/assertions/"))
         return envelope(assertionView);
@@ -100,7 +104,7 @@ describe("search and reading", () => {
         <App />
       </QueryClientProvider>,
     );
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     await userEvent.type(screen.getByLabelText("Search knowledge"), "Raft");
     await userEvent.click(screen.getByRole("button", { name: "Search" }));

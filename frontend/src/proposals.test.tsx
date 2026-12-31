@@ -77,6 +77,10 @@ describe("proposal review", () => {
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url.includes("/approve")) return appliedResponse;
       if (url.startsWith("/api/v1/proposals")) return proposalsResponse;
       if (url.endsWith("/api/v1/assertions")) return envelope([]);
@@ -86,7 +90,7 @@ describe("proposal review", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderApp();
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Proposals")).toBeVisible();
@@ -142,7 +146,7 @@ describe("proposal review", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderApp();
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     await screen.findByText("Proposals");
 

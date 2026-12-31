@@ -19,7 +19,7 @@ use url::Url;
 #[command(name = "llmcorpus", version, about = "Local governed corpus daemon")]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -49,8 +49,8 @@ enum Command {
         json: bool,
     },
     Daemon {
-        #[arg(long, default_value = ".")]
-        path: PathBuf,
+        #[arg(long)]
+        path: Option<PathBuf>,
     },
 }
 
@@ -77,17 +77,22 @@ async fn main() {
     }
 }
 
-async fn run(cli: Command) -> anyhow::Result<()> {
+async fn run(cli: Option<Command>) -> anyhow::Result<()> {
+    let Some(cli) = cli else {
+        return launch(None).await;
+    };
     match cli {
         Command::Init { path, runtime_home } => {
             let path = match path {
                 Some(path) => path,
                 None => prompt_path("Knowledge Base path")?,
             };
-            ensure_git_work_tree(&path)?;
+            if !llmcorpus_core::inside_git_work_tree(&path) {
+                anyhow::bail!("Knowledge Base must be inside a Git work tree");
+            }
             let runtime_home = match runtime_home {
-                Some(runtime_home) => expand_home(&runtime_home)?,
-                None => expand_home(&PathBuf::from("~/.local/state/llmcorpus"))?,
+                Some(runtime_home) => llmcorpus_core::expand_home(&runtime_home)?,
+                None => llmcorpus_core::default_runtime_home(&path)?,
             };
             initialize_repository(&path, &runtime_home)?;
             if llmcorpus_server::FRONTEND_ASSETS
@@ -131,7 +136,7 @@ async fn run(cli: Command) -> anyhow::Result<()> {
                 }
                 model_reachable = model_endpoint_reachable(&config.model.endpoint);
             }
-            let git = if git_work_tree(&path) {
+            let git = if llmcorpus_core::inside_git_work_tree(&path) {
                 "ready"
             } else {
                 "unavailable"
@@ -228,166 +233,322 @@ async fn run(cli: Command) -> anyhow::Result<()> {
             }
         }
         Command::Daemon { path } => {
-            let config = Config::load(&path)?;
-            let _lock = DaemonLock::acquire(&config.runtime.home)?;
-            let store = RuntimeStore::open(&config.runtime.home)?;
-            if store.schema_version()? != llmcorpus_core::runtime::RUNTIME_SCHEMA_VERSION {
-                anyhow::bail!(
-                    "runtime schema version is incompatible; migrate or rebuild the runtime index"
-                );
-            }
-            let knowledge = KnowledgeIndex::new(path.canonicalize()?, store.clone());
-            knowledge.rebuild().context("rebuild the derived index")?;
-            let token = match std::env::var(&config.runtime.bearer_token_env) {
-                Ok(token) if !token.trim().is_empty() => token.trim().to_string(),
-                _ => std::fs::read_to_string(llmcorpus_core::api_token_path(&config.runtime.home))
-                    .context("generated API token is unavailable")?,
-            }
-            .trim()
-            .to_string();
-            if token.is_empty() {
-                anyhow::bail!("bearer token is empty");
-            }
-            let storage: Arc<dyn RawBlobStorage> = if config.webdav.enabled {
-                let username = std::env::var(&config.webdav.username_env)
-                    .context("WebDAV username is unavailable")?;
-                let password = std::env::var(&config.webdav.password_env)
-                    .context("WebDAV password is unavailable")?;
-                Arc::new(
-                    WebDavStorage::new(config.webdav.endpoint.clone(), username, password)
-                        .with_max_download_bytes(config.webdav.max_download_bytes),
-                )
-            } else {
-                Arc::new(DisabledStorage)
-            };
-            let repository_path = path.canonicalize()?;
-            let ingestion = Arc::new(RawIngestionService::new(
-                repository_path.clone(),
-                config.clone(),
-                store.clone(),
-                storage.clone(),
-            ));
-            let extraction = Arc::new(ExtractionService::new(
-                repository_path.clone(),
-                config.clone(),
-                store.clone(),
-                Arc::new(OpenAiCompatibleModelClient::new(
-                    config.model.endpoint.clone(),
-                )),
-            ));
-            let background_interval = Duration::from_secs(
-                config
-                    .tasks
-                    .stability_interval_seconds
-                    .max(1)
-                    .saturating_mul(2),
-            );
-            let background_ingestion = ingestion.clone();
-            let background_extraction = extraction.clone();
-            let background_edits = Arc::new(HumanEditService::new(
-                repository_path.clone(),
-                config.clone(),
-                store.clone(),
-            ));
-            let mut observed_hashes: std::collections::HashMap<String, String> =
-                std::collections::HashMap::new();
-            tokio::spawn(async move {
-                let mut interval = tokio::time::interval(background_interval);
-                loop {
-                    interval.tick().await;
-                    if let Err(error) = background_ingestion.run_once().await {
-                        tracing::warn!("Raw ingestion scan failed: {error}");
-                    }
-                    if let Err(error) = background_extraction.run_once().await {
-                        tracing::warn!("Source extraction failed: {error}");
-                    }
-                    match background_edits.observe() {
-                        Ok(observations) => {
-                            let mut stable = Vec::new();
-                            let mut current = std::collections::HashMap::new();
-                            for observation in observations {
-                                let hash = observation.content_hash();
-                                current.insert(observation.file_path.clone(), hash.clone());
-                                if observed_hashes.get(&observation.file_path) == Some(&hash) {
-                                    stable.push(observation);
-                                }
-                            }
-                            observed_hashes = current;
-                            if !stable.is_empty()
-                                && let Err(error) =
-                                    background_edits.capture_observations(stable, None)
-                            {
-                                tracing::warn!("Direct edit capture failed: {error}");
-                            }
-                        }
-                        Err(error) => tracing::warn!("Direct edit observation failed: {error}"),
-                    }
-                }
-            });
-            let git_sync_interval = Duration::from_secs(config.git_sync.interval_seconds.max(1));
-            let background_git_sync = GitSyncService::new(
-                repository_path.clone(),
-                config.clone(),
-                store.clone(),
-                shared_operation_lock(),
-            );
-            let git_sync_store = store.clone();
-            tokio::spawn(async move {
-                let mut interval = tokio::time::interval(git_sync_interval);
-                loop {
-                    interval.tick().await;
-                    let Ok(Some(status)) = git_sync_store.git_sync_status() else {
-                        continue;
-                    };
-                    if !status.enabled || !retry_due(&status) {
-                        continue;
-                    }
-                    let service = background_git_sync.clone();
-                    if let Err(error) =
-                        tokio::task::spawn_blocking(move || service.run_once()).await
-                    {
-                        tracing::warn!("Git synchronization failed: {error}");
-                    }
-                }
-            });
-            let bind = config.runtime.api_bind.get();
-            let listener = tokio::net::TcpListener::bind(bind).await?;
-            let proposal_service = Arc::new(llmcorpus_core::ProposalService::new(
-                repository_path.clone(),
-                config.clone(),
-                store.clone(),
-            ));
-            let router = llmcorpus_server::create_router_with_extraction(
-                config,
-                repository_path.clone(),
-                token,
-                store,
-                ingestion,
-                extraction,
-                proposal_service,
-            );
-            tracing::info!("LLMCorpus listening on {bind}");
-            axum::serve(listener, router)
-                .with_graceful_shutdown(async {
-                    tokio::signal::ctrl_c().await.ok();
-                })
-                .await?;
+            return launch(path).await;
         }
     }
     Ok(())
 }
 
-fn ensure_git_work_tree(path: &Path) -> anyhow::Result<()> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-        .context("run git to verify the Knowledge Base")?;
-    if !output.status.success() {
-        anyhow::bail!("Knowledge Base must be inside a Git work tree");
+/// The address the unbound daemon serves the setup page on.
+const DEFAULT_API_BIND: &str = "127.0.0.1:7430";
+
+/// The daemon that serves one Knowledge Base.
+struct PreparedDaemon {
+    router: axum::Router,
+    config: Config,
+    repository: PathBuf,
+    token: String,
+    store: RuntimeStore,
+    ingestion: Arc<RawIngestionService>,
+    extraction: Arc<ExtractionService>,
+}
+
+/// Resolves the Knowledge Base and starts the daemon in the matching mode.
+async fn launch(explicit: Option<PathBuf>) -> anyhow::Result<()> {
+    let resolved = match explicit {
+        Some(path) => Some(path),
+        None => match llmcorpus_core::read_binding()? {
+            Some(path) => Some(path),
+            None => {
+                let current = std::env::current_dir()?;
+                if llmcorpus_core::inspect_repository(&current).initialized {
+                    Some(current)
+                } else {
+                    None
+                }
+            }
+        },
+    };
+    let Some(path) = resolved else {
+        return run_setup_daemon().await;
+    };
+    let inspection = llmcorpus_core::inspect_repository(&path);
+    if !inspection.initialized {
+        anyhow::bail!(
+            "the Knowledge Base at {} is not initialized; run 'llmcorpus init --path {}' first",
+            path.display(),
+            path.display()
+        );
+    }
+    run_bound_daemon(path).await
+}
+
+/// Serves one Knowledge Base.
+async fn run_bound_daemon(path: PathBuf) -> anyhow::Result<()> {
+    let config = Config::load(&path)?;
+    let _lock = DaemonLock::acquire(&config.runtime.home)?;
+    let store = RuntimeStore::open(&config.runtime.home)?;
+    check_runtime_schema(&store)?;
+    let prepared = prepare_daemon(config, path.canonicalize()?, store)?;
+    spawn_background_loops(&prepared);
+    let bind = prepared.config.runtime.api_bind.get();
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    tracing::info!("LLMCorpus listening on {bind}");
+    axum::serve(listener, prepared.router)
+        .with_graceful_shutdown(async {
+            tokio::signal::ctrl_c().await.ok();
+        })
+        .await?;
+    Ok(())
+}
+
+/// Serves the setup page until a Knowledge Base is bound.
+async fn run_setup_daemon() -> anyhow::Result<()> {
+    let daemon_state = llmcorpus_core::daemon_state_root()?;
+    let _daemon_lock = DaemonLock::acquire(&daemon_state)?;
+    let setup_token = ensure_setup_token(&daemon_state)?;
+    let port = default_api_port()?;
+    let bind = format!("127.0.0.1:{port}");
+    let listener = tokio::net::TcpListener::bind(&bind).await?;
+
+    let (router_tx, router_rx) = tokio::sync::watch::channel::<axum::Router>(axum::Router::new());
+    let bound_locks = Arc::new(std::sync::Mutex::new(None::<DaemonLock>));
+    let binder_tx = router_tx.clone();
+    let binder_locks = bound_locks.clone();
+    let binder: llmcorpus_server::setup::Binder = Arc::new(move |path: PathBuf| {
+        let config = Config::load(&path)?;
+        let configured = config.runtime.api_bind.get();
+        if configured.port() != port {
+            anyhow::bail!(
+                "the Knowledge Base is configured for {configured}; start it with 'llmcorpus daemon --path {}'",
+                path.display()
+            );
+        }
+        let lock = DaemonLock::acquire(&config.runtime.home)?;
+        let store = RuntimeStore::open(&config.runtime.home)?;
+        check_runtime_schema(&store)?;
+        let prepared = prepare_daemon(config, path.canonicalize()?, store)?;
+        let token = prepared.token.clone();
+        let runtime_home = prepared.config.runtime.home.clone();
+        spawn_background_loops(&prepared);
+        {
+            let mut guard = binder_locks
+                .lock()
+                .map_err(|_| anyhow::anyhow!("the daemon lock is unavailable"))?;
+            if guard.is_some() {
+                anyhow::bail!("the daemon is already bound to a Knowledge Base");
+            }
+            *guard = Some(lock);
+        }
+        binder_tx
+            .send(prepared.router)
+            .map_err(|_| anyhow::anyhow!("the daemon is no longer serving"))?;
+        Ok(llmcorpus_server::setup::BoundKnowledgeBase {
+            path,
+            runtime_home,
+            token,
+        })
+    });
+    let setup_router =
+        llmcorpus_server::setup::create_setup_router(llmcorpus_server::setup::SetupState {
+            token: setup_token,
+            daemon_state: daemon_state.clone(),
+            runtime_root: llmcorpus_core::runtime_root()?,
+            port,
+            binder,
+        });
+    router_tx
+        .send(setup_router)
+        .map_err(|_| anyhow::anyhow!("the daemon is no longer serving"))?;
+
+    let app = axum::Router::new().fallback_service(tower::service_fn(
+        move |request: axum::extract::Request| {
+            let router = router_rx.borrow().clone();
+            async move { tower::ServiceExt::oneshot(router, request).await }
+        },
+    ));
+    tracing::info!("LLMCorpus setup mode on {bind}; open http://{bind} to continue");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            tokio::signal::ctrl_c().await.ok();
+        })
+        .await?;
+    Ok(())
+}
+
+/// Builds the services and the router of one Knowledge Base.
+fn prepare_daemon(
+    config: Config,
+    repository: PathBuf,
+    store: RuntimeStore,
+) -> anyhow::Result<PreparedDaemon> {
+    let knowledge = KnowledgeIndex::new(repository.clone(), store.clone());
+    knowledge.rebuild().context("rebuild the derived index")?;
+    let token = llmcorpus_core::effective_token(&config)?;
+    let storage: Arc<dyn RawBlobStorage> = if config.webdav.enabled {
+        let username =
+            std::env::var(&config.webdav.username_env).context("WebDAV username is unavailable")?;
+        let password =
+            std::env::var(&config.webdav.password_env).context("WebDAV password is unavailable")?;
+        Arc::new(
+            WebDavStorage::new(config.webdav.endpoint.clone(), username, password)
+                .with_max_download_bytes(config.webdav.max_download_bytes),
+        )
+    } else {
+        Arc::new(DisabledStorage)
+    };
+    let ingestion = Arc::new(RawIngestionService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+        storage.clone(),
+    ));
+    let extraction = Arc::new(ExtractionService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+        Arc::new(OpenAiCompatibleModelClient::new(
+            config.model.endpoint.clone(),
+        )),
+    ));
+    let proposal_service = Arc::new(llmcorpus_core::ProposalService::new(
+        repository.clone(),
+        config.clone(),
+        store.clone(),
+    ));
+    let router = llmcorpus_server::create_router_with_extraction(
+        config.clone(),
+        repository.clone(),
+        token.clone(),
+        store.clone(),
+        ingestion.clone(),
+        extraction.clone(),
+        proposal_service,
+    );
+    Ok(PreparedDaemon {
+        router,
+        config,
+        repository,
+        token,
+        store,
+        ingestion,
+        extraction,
+    })
+}
+
+/// Starts the ingestion, extraction, edit, and Git synchronization loops.
+fn spawn_background_loops(prepared: &PreparedDaemon) {
+    let config = prepared.config.clone();
+    let repository_path = prepared.repository.clone();
+    let store = prepared.store.clone();
+    let background_interval = Duration::from_secs(
+        config
+            .tasks
+            .stability_interval_seconds
+            .max(1)
+            .saturating_mul(2),
+    );
+    let background_ingestion = prepared.ingestion.clone();
+    let background_extraction = prepared.extraction.clone();
+    let background_edits = Arc::new(HumanEditService::new(
+        repository_path.clone(),
+        config.clone(),
+        store.clone(),
+    ));
+    let mut observed_hashes: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(background_interval);
+        loop {
+            interval.tick().await;
+            if let Err(error) = background_ingestion.run_once().await {
+                tracing::warn!("Raw ingestion scan failed: {error}");
+            }
+            if let Err(error) = background_extraction.run_once().await {
+                tracing::warn!("Source extraction failed: {error}");
+            }
+            match background_edits.observe() {
+                Ok(observations) => {
+                    let mut stable = Vec::new();
+                    let mut current = std::collections::HashMap::new();
+                    for observation in observations {
+                        let hash = observation.content_hash();
+                        current.insert(observation.file_path.clone(), hash.clone());
+                        if observed_hashes.get(&observation.file_path) == Some(&hash) {
+                            stable.push(observation);
+                        }
+                    }
+                    observed_hashes = current;
+                    if !stable.is_empty()
+                        && let Err(error) = background_edits.capture_observations(stable, None)
+                    {
+                        tracing::warn!("Direct edit capture failed: {error}");
+                    }
+                }
+                Err(error) => tracing::warn!("Direct edit observation failed: {error}"),
+            }
+        }
+    });
+    let git_sync_interval = Duration::from_secs(config.git_sync.interval_seconds.max(1));
+    let background_git_sync = GitSyncService::new(
+        repository_path.clone(),
+        config.clone(),
+        store.clone(),
+        shared_operation_lock(),
+    );
+    let git_sync_store = store.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(git_sync_interval);
+        loop {
+            interval.tick().await;
+            let Ok(Some(status)) = git_sync_store.git_sync_status() else {
+                continue;
+            };
+            if !status.enabled || !retry_due(&status) {
+                continue;
+            }
+            let service = background_git_sync.clone();
+            if let Err(error) = tokio::task::spawn_blocking(move || service.run_once()).await {
+                tracing::warn!("Git synchronization failed: {error}");
+            }
+        }
+    });
+}
+
+fn check_runtime_schema(store: &RuntimeStore) -> anyhow::Result<()> {
+    if store.schema_version()? != llmcorpus_core::runtime::RUNTIME_SCHEMA_VERSION {
+        anyhow::bail!(
+            "runtime schema version is incompatible; migrate or rebuild the runtime index"
+        );
     }
     Ok(())
+}
+
+fn default_api_port() -> anyhow::Result<u16> {
+    let address = DEFAULT_API_BIND
+        .parse::<std::net::SocketAddr>()
+        .context("the default API bind address is invalid")?;
+    Ok(address.port())
+}
+
+fn ensure_setup_token(daemon_state: &Path) -> anyhow::Result<String> {
+    let path = daemon_state.join("setup-token");
+    if path.exists() {
+        let token = std::fs::read_to_string(&path).context("the setup token is unavailable")?;
+        let token = token.trim().to_string();
+        if !token.is_empty() {
+            return Ok(token);
+        }
+    }
+    std::fs::create_dir_all(daemon_state)?;
+    let token = llmcorpus_core::generate_api_token()?;
+    std::fs::write(&path, format!("{token}\n"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(token)
 }
 
 fn model_endpoint_reachable(endpoint: &str) -> bool {
@@ -409,10 +570,6 @@ fn model_endpoint_reachable(endpoint: &str) -> bool {
     TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
 }
 
-fn git_work_tree(path: &Path) -> bool {
-    ensure_git_work_tree(path).is_ok()
-}
-
 fn prompt_path(label: &str) -> anyhow::Result<PathBuf> {
     println!("{label}: ");
     let mut value = String::new();
@@ -422,16 +579,4 @@ fn prompt_path(label: &str) -> anyhow::Result<PathBuf> {
         anyhow::bail!("{label} is required");
     }
     Ok(PathBuf::from(value))
-}
-
-fn expand_home(path: &Path) -> anyhow::Result<PathBuf> {
-    let Some(first) = path.components().next() else {
-        anyhow::bail!("runtime home is empty");
-    };
-    if first != std::path::Component::Normal("~".as_ref()) {
-        return Ok(path.to_path_buf());
-    }
-    let home = std::env::var("HOME").context("HOME is not set")?;
-    let tail = path.components().skip(1).collect::<PathBuf>();
-    Ok(PathBuf::from(home).join(tail))
 }

@@ -1,3 +1,5 @@
+pub mod setup;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, Request, State},
@@ -334,6 +336,7 @@ pub fn create_router_with_query(
     };
     let api = Router::new()
         .route("/api/v1/status", get(status))
+        .route("/api/v1/setup/status", get(setup_status))
         .route("/api/v1/raw-inbox/scan", post(scan))
         .route("/api/v1/raws", get(raws))
         .route("/api/v1/raws/{raw_id}", get(raw))
@@ -780,6 +783,20 @@ async fn status(State(state): State<AppState>) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
     }
+}
+
+async fn setup_status(State(state): State<AppState>) -> Response {
+    envelope(
+        json!({
+            "data": {
+                "bound": true,
+                "repository": state.repository.to_string_lossy(),
+                "default_model_endpoint": llmcorpus_core::DEFAULT_MODEL_ENDPOINT,
+            },
+            "error": Value::Null
+        }),
+        StatusCode::OK,
+    )
 }
 
 async fn proposals(
@@ -1607,7 +1624,7 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     }
 }
 
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -1637,7 +1654,7 @@ fn parse_sensitivity(value: &str) -> Result<Sensitivity, String> {
     }
 }
 
-fn error_response(code: &str, message: &str, status: StatusCode) -> Response {
+pub(crate) fn error_response(code: &str, message: &str, status: StatusCode) -> Response {
     let payload = json!({
         "data": Value::Null,
         "error": {"code": code, "message": message, "details": []}
@@ -1695,7 +1712,7 @@ fn proposal_error(error: &ProposalError) -> Response {
     }
 }
 
-fn envelope(payload: Value, status: StatusCode) -> Response {
+pub(crate) fn envelope(payload: Value, status: StatusCode) -> Response {
     (
         status,
         [(header::CONTENT_TYPE, "application/json")],
@@ -1704,7 +1721,7 @@ fn envelope(payload: Value, status: StatusCode) -> Response {
         .into_response()
 }
 
-async fn static_asset(uri: axum::http::Uri) -> Response {
+pub(crate) async fn static_asset(uri: axum::http::Uri) -> Response {
     let requested_path = uri.path().trim_start_matches('/');
     let requested_path = if requested_path.is_empty() {
         "index.html"

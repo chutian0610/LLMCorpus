@@ -79,6 +79,10 @@ describe("governed knowledge graph", () => {
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url.startsWith("/api/v1/graph")) return envelope(graph);
       if (url.startsWith("/api/v1/candidate-relationships")) {
         return envelope([candidateRelationship]);
@@ -92,7 +96,7 @@ describe("governed knowledge graph", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderApp();
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await userEvent.type(
@@ -134,7 +138,7 @@ describe("governed knowledge graph", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderApp();
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(

@@ -117,6 +117,25 @@ Assumptions:
 - **REQ-004**: `validate` shall detect missing required sections, malformed frontmatter, duplicate Stable IDs, invalid references, invalid enumerations, broken citation anchors, lifecycle conflicts, and schema-version mismatches.
 - **REQ-005**: `rebuild-index` shall reconstruct SQLite, FTS, task projections, and graph projections from Git-authoritative files.
 - **REQ-006**: `doctor` shall report configuration, schema, index freshness, task dead-letter state, Git state, WebDAV reachability, and model reachability.
+- **REQ-007**: The daemon shall start in an unbound setup mode when no Knowledge Base is bound, shall serve only the setup API and the frontend in that mode, and shall record the bound repository path in its own daemon state directory so that the next launch resumes it.
+- **REQ-008**: The setup API shall create or open a Knowledge Base by running the same initialization as `init`, shall validate the repository path before writing, and shall hand the effective API token to the browser session that performed the setup.
+- **REQ-009**: The setup API shall exist only while the daemon is unbound, shall validate the `Host` header of every request and the `Origin` header of every state-changing request, and shall not disclose any token once the daemon is bound.
+
+#### Daemon Modes
+
+The daemon operates in exactly one of two modes.
+
+| Mode | Entry condition | Served API | Knowledge Base |
+| --- | --- | --- | --- |
+| `unbound` | No binding pointer, no explicit path, or the bound path is unusable | Setup API and frontend only | None |
+| `bound` | A binding pointer or explicit path resolves to an initialized Knowledge Base | The ordinary versioned API | Exactly one |
+
+`llmcorpus` without a subcommand resolves the mode. An explicit `--path` wins, then the
+binding pointer, then the daemon stays unbound. The setup API creates or opens a
+Knowledge Base, the daemon binds it in process, and the page the user is looking at
+becomes the ordinary application. `llmcorpus init` and `llmcorpus daemon --path` remain
+available for scripts, CI, and remote starts, and share the initialization path with the
+setup API.
 
 #### Raw Ingestion
 
@@ -824,6 +843,7 @@ Governed loop rules:
 One release binary exposes:
 
 ```text
+llmcorpus [--path <repository>]
 llmcorpus init [--path <repository>]
 llmcorpus daemon [--path <repository>]
 llmcorpus validate [--path <repository>] [--strict]
@@ -831,6 +851,10 @@ llmcorpus rebuild-index [--path <repository>]
 llmcorpus doctor [--path <repository>] [--json]
 llmcorpus status [--path <repository>] [--json] [--watch]
 ```
+
+`llmcorpus` without a subcommand launches the daemon in the mode resolved from the
+binding pointer and the optional `--path`, as defined in [3.2](#32-functional-requirements).
+It is the single command a first-time user needs.
 
 Exit codes:
 
@@ -848,15 +872,21 @@ Exit codes:
 
 The embedded PWA shall provide MVP views for:
 
-1. Status and diagnostics.
-2. Search and grouped result navigation.
-3. Wiki, Source, Assertion, Chunk, Dispute, Area, and Proposal read views.
-4. Proposal approve/reject with validation errors and diffs.
-5. Query answer and structured citation navigation.
-6. Governed feedback capture.
-7. Knowledge graph centered on one page with depth-one expansion.
+1. Guided setup when the daemon is unbound: repository path, Git work tree state, local
+   model endpoint, and the result of the initialization.
+2. Status and diagnostics.
+3. Search and grouped result navigation.
+4. Wiki, Source, Assertion, Chunk, Dispute, Area, and Proposal read views.
+5. Proposal approve/reject with validation errors and diffs.
+6. Query answer and structured citation navigation.
+7. Governed feedback capture.
+8. Knowledge graph centered on one page with depth-one expansion.
 
 The frontend shall not write authoritative files except by invoking Proposal API operations. It shall respect disabled tools and sensitivity-filtered API responses.
+
+The frontend shall keep the API token in local storage after the setup handshake so that a
+reload does not require the user to paste it again, and shall offer token entry only when
+no stored token is accepted.
 
 ## 5. Acceptance Criteria
 
@@ -1125,8 +1155,11 @@ Explicit restore is required before inspecting the original bytes locally.
 1. `cargo fmt`, `cargo clippy`, `cargo test`, frontend typecheck, frontend tests, and frontend build pass.
 2. Embedded frontend assets load from the single binary.
 3. Fresh `init`, empty repository `status`, fixture ingestion, promotion, search, graph, query, feedback, restart, and SQLite rebuild pass.
-4. Schema-version mismatch, duplicate daemon, invalid token, WebDAV failure, and model failure tests pass.
-5. Performance benchmark meets the 100-source P95 target and records machine baseline.
+4. The unbound daemon serves the setup API, the setup API creates and binds a Knowledge
+   Base, the bound daemon resumes that Knowledge Base from the binding pointer, and a
+   setup request with a foreign `Host` or `Origin` header is refused.
+5. Schema-version mismatch, duplicate daemon, invalid token, WebDAV failure, and model failure tests pass.
+6. Performance benchmark meets the 100-source P95 target and records machine baseline.
 
 ## 11. Related Specifications / Further Reading
 
@@ -1160,3 +1193,9 @@ Explicit restore is required before inspecting the original bytes locally.
 - `docs/adr/0027-object-lifecycles-and-candidate-relationships.md`
 - `docs/adr/0028-read-only-qa-with-governed-feedback-extraction.md`
 - `docs/adr/0029-governed-query-agent-with-capability-scoped-tools.md`
+- `docs/adr/0030-governed-candidate-promotion-and-atomic-application.md`
+- `docs/adr/0031-search-index-and-citation-aware-read-views.md`
+- `docs/adr/0032-govern-direct-markdown-edits-with-proposals-and-quarantine.md`
+- `docs/adr/0033-governed-relationship-records-and-bounded-graph.md`
+- `docs/adr/0034-local-device-identity-scopes-raw-restore.md`
+- `docs/adr/0035-guided-first-run-setup-in-the-embedded-web-ui.md`

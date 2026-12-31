@@ -23,6 +23,7 @@ pub mod relationships;
 pub mod repo;
 pub mod runtime;
 pub mod search;
+pub mod setup;
 pub mod storage;
 pub mod wiki;
 
@@ -35,9 +36,9 @@ pub use chunks::{
     CitationReference, CitationValidationError, segment_markdown,
 };
 pub use config::{
-    Config, GitSyncStrategy, LoopbackSocketAddr, ModelConfig, QueryAgentConfig,
-    QueryAgentFramework, RuntimeConfig, Sensitivity, SensitivityConfig, SyncConfig, TasksConfig,
-    ToolConfig, ToolsConfig, WebDavConfig,
+    Config, DEFAULT_MODEL_ENDPOINT, GitSyncStrategy, LoopbackSocketAddr, ModelConfig,
+    QueryAgentConfig, QueryAgentFramework, RuntimeConfig, Sensitivity, SensitivityConfig,
+    SyncConfig, TasksConfig, ToolConfig, ToolsConfig, WebDavConfig, validate_model_endpoint,
 };
 pub use device::{DEVICE_ID_PREFIX, ensure_device_identity, validate_device_identity};
 pub use disputes::{
@@ -95,13 +96,23 @@ pub use relationships::{
     list_relationship_documents, parse_relationship, relation_vocabulary, relationship_path,
     render_relationship, validate_relation_type,
 };
-pub use repo::{ConfigError, api_token_path, generate_api_token, initialize_repository};
+pub use repo::{
+    ConfigError, api_token_path, generate_api_token, initialize_repository,
+    initialize_repository_with_model,
+};
 pub use runtime::{
     DaemonLock, FeedbackExtraction, GitSyncStatus, InteractionRaw, QueryTokenUsage, RawOrigin,
     RawRecord, RawResidencyRecord, RuntimeStatus, RuntimeStore,
 };
 pub use search::{
     DEFAULT_SEARCH_STATUSES, SearchDocument, SearchGroup, SearchHit, SearchQuery, SearchResults,
+};
+pub use setup::{
+    RepositoryInspection, binding_pointer_path_in, clear_binding, clear_binding_in,
+    create_knowledge_base, daemon_state_root, default_runtime_home, default_runtime_home_in,
+    effective_token, expand_home, initialize_git_work_tree, inside_git_work_tree,
+    inspect_repository, read_binding, read_binding_in, runtime_root, write_binding,
+    write_binding_in,
 };
 pub use storage::{
     DisabledStorage, FailingStorage, MemoryStorage, RawBlobStorage, RawObjectHead, StorageError,

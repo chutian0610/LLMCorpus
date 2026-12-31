@@ -46,6 +46,10 @@ describe("governed disputes", () => {
   it("lists dispute sides and drafts creation and resolution proposals", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url === "/api/v1/disputes") return envelope([dispute]);
       if (url === "/api/v1/proposals" && init?.method === "POST") {
         const body = JSON.parse(String(init.body));
@@ -70,7 +74,7 @@ describe("governed disputes", () => {
         <App />
       </QueryClientProvider>,
     );
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(

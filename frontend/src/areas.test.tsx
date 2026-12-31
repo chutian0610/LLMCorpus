@@ -65,6 +65,10 @@ describe("governed areas", () => {
   it("separates confirmed Areas from model hints and submits an Area proposal", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url === "/api/v1/areas") return envelope(areaCatalog);
       if (url === "/api/v1/proposals" && init?.method === "POST") {
         const body = JSON.parse(String(init.body));
@@ -90,7 +94,7 @@ describe("governed areas", () => {
         <App />
       </QueryClientProvider>,
     );
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Confirmed Area area_01EXAMPLEULID0000000000")).toBeVisible();

@@ -12,6 +12,7 @@ llmcorpus-core = { path = "../core" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
 url = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -22,7 +23,6 @@ async-trait = "0.1"
 predicates = "3.0"
 rusqlite = { version = "0.37", features = ["bundled"] }
 tempfile = "3.0"
-tower = { version = "0.5", features = ["util"] }
 
 [lib]
 path = "src/lib.rs"

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::config::{APPLICATION_SCHEMA_VERSION, DEFAULT_CONFIG_TEMPLATE};
+use crate::config::{APPLICATION_SCHEMA_VERSION, render_default_config};
 use crate::runtime::RuntimeStore;
 
 pub const AUTHORITY_DIRECTORIES: [&str; 10] = [
@@ -47,6 +47,15 @@ pub fn initialize_repository(
     repository: &Path,
     runtime_home: &Path,
 ) -> Result<RuntimeStore, ConfigError> {
+    initialize_repository_with_model(repository, runtime_home, None)
+}
+
+/// Initializes a Knowledge Base, optionally with an explicit local model endpoint.
+pub fn initialize_repository_with_model(
+    repository: &Path,
+    runtime_home: &Path,
+    model_endpoint: Option<&str>,
+) -> Result<RuntimeStore, ConfigError> {
     let config_path = repository.join("llmcorpus.toml");
     if config_path.exists() {
         return Err(ConfigError::AlreadyInitialized { path: config_path });
@@ -69,11 +78,8 @@ pub fn initialize_repository(
 
     std::fs::write(repository.join(".gitignore"), "/.DS_Store\n/raw-inbox/\n")
         .map_err(other_error)?;
-    std::fs::write(
-        config_path,
-        DEFAULT_CONFIG_TEMPLATE.replace("{RUNTIME_HOME}", &runtime_home.to_string_lossy()),
-    )
-    .map_err(other_error)?;
+    let config = render_default_config(&runtime_home.to_string_lossy(), model_endpoint);
+    std::fs::write(&config_path, config).map_err(other_error)?;
 
     RuntimeStore::open(runtime_home).map_err(other_error)
 }

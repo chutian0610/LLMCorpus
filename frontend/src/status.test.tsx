@@ -153,6 +153,10 @@ describe("system status", () => {
     );
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url.endsWith("/api/v1/raws")) return rawsResponse;
       if (url.endsWith("/api/v1/tasks")) return tasksResponse;
       if (url.endsWith("/api/v1/chunks")) return chunksResponse;
@@ -170,7 +174,7 @@ describe("system status", () => {
         <App />
       </QueryClientProvider>,
     );
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(fetchMock).toHaveBeenCalledWith(

@@ -46,6 +46,10 @@ describe("quarantine review", () => {
     });
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url.startsWith("/api/v1/quarantine")) {
         return envelope([quarantineRecord]);
       }
@@ -57,7 +61,7 @@ describe("quarantine review", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderApp();
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(await screen.findByText("Quarantine")).toBeVisible();
@@ -110,7 +114,7 @@ describe("quarantine review", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderApp();
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
     await userEvent.click(

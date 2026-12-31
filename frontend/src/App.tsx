@@ -2,7 +2,31 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import cytoscape from "cytoscape";
 import { FormEvent, useEffect, useRef, useState } from "react";
 
+import {
+  SetupOutcome,
+  SetupStatus,
+  SetupWizard,
+} from "./setupWizard";
+
 import "./styles.css";
+
+const TOKEN_STORAGE_KEY = "llmcorpus.token";
+
+function readStoredToken(): string {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function storeToken(value: string) {
+  try {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, value);
+  } catch {
+    // A browser without local storage still works for this session.
+  }
+}
 
 type Status = {
   schema_version: number;
@@ -632,6 +656,9 @@ async function fetchEnvelope<T>(
 export default function App() {
   const [token, setToken] = useState("");
   const [submittedToken, setSubmittedToken] = useState("");
+  const [mode, setMode] = useState<"loading" | "setup" | "app">("loading");
+  const [setupToken, setSetupToken] = useState("");
+  const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [proposalStatus, setProposalStatus] = useState("");
   const [proposalKind, setProposalKind] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -662,6 +689,55 @@ export default function App() {
     useState("");
   const [synthesisPageId, setSynthesisPageId] = useState("");
   const [synthesisText, setSynthesisText] = useState("");
+  useEffect(() => {
+    const stored = readStoredToken();
+    if (stored) {
+      setToken(stored);
+      setSubmittedToken(stored);
+    }
+    let cancelled = false;
+    async function probe() {
+      try {
+        const response = await fetch("/api/v1/setup/status", {
+          headers: { Accept: "application/json" },
+        });
+        if (response.status === 401) {
+          if (!cancelled) {
+            setMode("app");
+          }
+          return;
+        }
+        if (!response.ok) {
+          throw new Error("the daemon did not answer the setup probe");
+        }
+        const payload = await response.json();
+        if (payload?.data?.bound !== false) {
+          if (!cancelled) {
+            setMode("app");
+          }
+          return;
+        }
+        const session = await fetch("/api/v1/setup/session", {
+          headers: { Accept: "application/json" },
+        });
+        const sessionPayload = await session.json();
+        if (cancelled) {
+          return;
+        }
+        setSetupStatus(payload?.data ?? null);
+        setSetupToken(sessionPayload?.data?.token ?? "");
+        setMode("setup");
+      } catch {
+        if (!cancelled) {
+          setMode("app");
+        }
+      }
+    }
+    void probe();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const queryClient = useQueryClient();
   const statusQuery = useQuery({
     enabled: submittedToken.length > 0,
@@ -1035,7 +1111,19 @@ export default function App() {
 
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSubmittedToken(token);
+    const value = token.trim();
+    if (!value) {
+      return;
+    }
+    storeToken(value);
+    setSubmittedToken(value);
+  }
+
+  function handleSetupReady(outcome: SetupOutcome) {
+    storeToken(outcome.token);
+    setToken(outcome.token);
+    setSubmittedToken(outcome.token);
+    setMode("app");
   }
 
   function runSearch(event: FormEvent<HTMLFormElement>) {
@@ -1050,6 +1138,30 @@ export default function App() {
       chunk_id: disputeChunkId.trim(),
       content_sha256: disputeChunkSha256.trim(),
     };
+  }
+
+  if (mode === "loading") {
+    return (
+      <main>
+        <h1>LLMCorpus</h1>
+        <p>Governed local corpus system</p>
+        <pre>Starting the daemon interface…</pre>
+      </main>
+    );
+  }
+
+  if (mode === "setup") {
+    return (
+      <main>
+        <h1>LLMCorpus</h1>
+        <p>Governed local corpus system</p>
+        <SetupWizard
+          token={setupToken}
+          status={setupStatus}
+          onReady={handleSetupReady}
+        />
+      </main>
+    );
   }
 
   return (

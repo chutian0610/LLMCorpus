@@ -105,6 +105,10 @@ describe("governed query", () => {
   it("shows the answer state, citation lineage, audits, and token usage", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/setup/status"))
+        return new Response(JSON.stringify({ data: null, error: null }), {
+          status: 401,
+        });
       if (url === "/api/v1/query") return envelope(queryRun, 201);
       if (url.endsWith("/feedback")) return envelope(feedbackConfirmation, 201);
       if (url.startsWith("/api/v1/chunks/")) return envelope(chunkView);
@@ -118,7 +122,7 @@ describe("governed query", () => {
         <App />
       </QueryClientProvider>,
     );
-    await userEvent.type(screen.getByLabelText("Bearer token"), "local-secret");
+    await userEvent.type(await screen.findByLabelText("Bearer token"), "local-secret");
     await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     await userEvent.type(screen.getByLabelText("Ask governed knowledge"), "Raft");
     await userEvent.click(screen.getByRole("button", { name: "Ask" }));
