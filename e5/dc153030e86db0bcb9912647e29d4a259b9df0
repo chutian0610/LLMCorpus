@@ -1,0 +1,98 @@
+README.md
+  s_4948b022c16b80::t_16f654a42a1f93 24-25
+  s_4948b022c16b80::t_f633e850c535e0 65-69,74-75,78-80
+  s_4948b022c16b80::t_3a679989d1f9e4 64
+crates/server/tests/frontend_assets.rs
+  s_4948b022c16b80::t_3693f15ce21dd4 1-89
+scripts/verify-package.sh
+  s_4948b022c16b80::t_a2a4047b3e06e3 1-20,22-48,50-54
+  s_4948b022c16b80::t_ca77bc1ec4ec08 49
+  s_4948b022c16b80::t_aedc0a869c5e07 21
+crates/server/src/main.rs
+  s_4948b022c16b80::t_cd19ac9cc47fcf 98-101,356
+docs/usage.md
+  s_4948b022c16b80::t_d121ecc976900a 47,50-58
+  s_4948b022c16b80::t_78a66cf09a1ee8 151-153
+crates/server/src/assets.rs
+  s_4948b022c16b80::t_5fde4f58f67e26 1-154
+docs/release.md
+  s_4948b022c16b80::t_53de263ed32472 13,16-20,26-30
+  s_4948b022c16b80::t_12f6b92eb8a25f 31
+crates/server/src/setup.rs
+  s_4948b022c16b80::t_372293cfce07c6 26,44,82-83
+  s_4948b022c16b80::t_b1b2ae50a72700 84-85
+docs/adr/0036-serve-the-frontend-bundle-from-disk-instead-of-embedding-it.md
+  s_4948b022c16b80::t_513b0786463f33 1-33
+spec/spec-design-llmcorpus-mvp.md
+  s_4948b022c16b80::t_92969d8b6cf9fd 1202
+  s_4948b022c16b80::t_78580395e007a2 38,239,873,981,1012,1023,1156
+.gitignore
+  s_4948b022c16b80::t_247a602ceb08a8 3
+scripts/check.sh
+  s_4948b022c16b80::t_43dc5c2dea8da5 15-18,31-35
+crates/server/tests/system_shell.rs
+  s_4948b022c16b80::t_de83cdb8aa1a27 98,144-150,154-155
+crates/server/tests/setup_api.rs
+  s_4948b022c16b80::t_80cf2b4f606f8b 10,39
+crates/server/src/lib.rs
+  s_4948b022c16b80::t_0dd0d4bcbeaa6f 1,39
+  s_4948b022c16b80::t_d86ece31e1f0c8 1729
+  s_4948b022c16b80::t_3a1417452beef6 300,330
+  s_4948b022c16b80::t_59b7e3a5e1fefe 28-29
+  s_4948b022c16b80::t_68be21e958dbae 245,289
+  s_4948b022c16b80::t_c40489ca357fb7 1730
+.github/workflows/ci.yml
+  s_4948b022c16b80::t_3a4c153b884fbe 36,38-40,71-74
+scripts/package.sh
+  s_4948b022c16b80::t_a2a4047b3e06e3 1-14,18-54
+  s_4948b022c16b80::t_43dc5c2dea8da5 15-17
+crates/server/tests/search_api.rs
+  s_4948b022c16b80::t_d86ece31e1f0c8 16-17
+  s_4948b022c16b80::t_a4e491d9f30c40 360,411
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "e5dc153030e86db0bcb9912647e29d4a259b9df0",
+  "prompts": {},
+  "sessions": {
+    "s_4948b022c16b80": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c4c3-7357-7e40-8d39-00e58918caae",
+        "model": "minimax-cn/MiniMax-M3.1-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0dd0d4bcbeaa6f": 12,
+    "t_16f654a42a1f93": 12,
+    "t_247a602ceb08a8": 12,
+    "t_3693f15ce21dd4": 12,
+    "t_372293cfce07c6": 12,
+    "t_3a1417452beef6": 12,
+    "t_3a4c153b884fbe": 12,
+    "t_43dc5c2dea8da5": 12,
+    "t_513b0786463f33": 12,
+    "t_53de263ed32472": 12,
+    "t_59b7e3a5e1fefe": 12,
+    "t_5fde4f58f67e26": 12,
+    "t_68be21e958dbae": 12,
+    "t_78580395e007a2": 12,
+    "t_78a66cf09a1ee8": 12,
+    "t_80cf2b4f606f8b": 12,
+    "t_88074c585fc408": 12,
+    "t_92969d8b6cf9fd": 12,
+    "t_a2a4047b3e06e3": 12,
+    "t_a4e491d9f30c40": 12,
+    "t_aedc0a869c5e07": 12,
+    "t_c40489ca357fb7": 12,
+    "t_ca77bc1ec4ec08": 12,
+    "t_cd19ac9cc47fcf": 12,
+    "t_d121ecc976900a": 12,
+    "t_d86ece31e1f0c8": 12,
+    "t_de83cdb8aa1a27": 12,
+    "t_f633e850c535e0": 12
+  }
+}

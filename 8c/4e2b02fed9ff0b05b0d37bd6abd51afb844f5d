@@ -1,0 +1,31 @@
+README.md
+  s_4948b022c16b80::t_5c772d3bc79291 9-27,30,36,48-58
+  s_4948b022c16b80::t_614c265b838421 28,31-35,37-47
+  s_4948b022c16b80::t_fbc3e5abe82f1e 29
+docs/usage.md
+  s_4948b022c16b80::t_9762892dfb04b3 137-144,297-310
+  s_4948b022c16b80::t_70c788b919c539 180,198-201,206,222-225,262,264-269
+  s_4948b022c16b80::t_98b637a01ae118 214-216
+  s_4948b022c16b80::t_ce78862da7838f 55,58-88,112,115-123
+  s_4948b022c16b80::t_fe6e8bc660368c 133
+  s_4948b022c16b80::t_5c772d3bc79291 1-54,56-57,89-111,113-114,124-132,134-136,145-179,181-197,202-205,207-213,217-221,226-261,263,270-296,311-343
+docs/release.md
+  s_4948b022c16b80::t_54ea94e418bd2f 26,29,32-35,37-38,41-42
+  s_4948b022c16b80::t_5c772d3bc79291 5-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "8c4e2b02fed9ff0b05b0d37bd6abd51afb844f5d",
+  "prompts": {},
+  "sessions": {
+    "s_4948b022c16b80": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c4c3-7357-7e40-8d39-00e58918caae",
+        "model": "minimax-cn/MiniMax-M3.1-Flash"
+      },
+      "human_author": "victorchu <victorchu0610@outlook.com>"
+    }
+  }
+}
