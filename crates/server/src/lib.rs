@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod setup;
 
 use axum::{
@@ -24,11 +25,10 @@ use llmcorpus_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::assets::FrontendAssets;
+
 pub const AUTHORIZATION_PREFIX: &str = "Bearer ";
 pub const OPENAPI_SCHEMA: &str = include_str!("../assets/openapi.json");
-
-pub const FRONTEND_ASSETS: include_dir::Dir<'static> =
-    include_dir::include_dir!("$CARGO_MANIFEST_DIR/../../frontend/dist");
 
 #[derive(Clone)]
 pub struct AppState {
@@ -36,6 +36,7 @@ pub struct AppState {
     token: String,
     repository: PathBuf,
     store: RuntimeStore,
+    frontend: FrontendAssets,
     ingestion: Arc<RawIngestionService>,
     extraction: Arc<ExtractionService>,
     proposals: Arc<ProposalService>,
@@ -241,6 +242,7 @@ pub fn create_router(
             query,
             feedback,
         },
+        FrontendAssets::resolve(),
     )
 }
 
@@ -284,6 +286,7 @@ pub fn create_router_with_extraction(
             query,
             feedback,
         },
+        FrontendAssets::resolve(),
     )
 }
 
@@ -294,6 +297,7 @@ pub fn create_router_with_query(
     store: RuntimeStore,
     ingestion: Arc<RawIngestionService>,
     services: QueryRouterServices,
+    frontend: FrontendAssets,
 ) -> Router {
     let repository = repository.into();
     let reading = Arc::new(ReadingService::new(repository.clone(), store.clone()));
@@ -323,6 +327,7 @@ pub fn create_router_with_query(
         token: token.into(),
         repository: repository.clone(),
         store,
+        frontend: frontend.clone(),
         ingestion,
         extraction: services.extraction,
         proposals: services.proposal_service,
@@ -1721,31 +1726,6 @@ pub(crate) fn envelope(payload: Value, status: StatusCode) -> Response {
         .into_response()
 }
 
-pub(crate) async fn static_asset(uri: axum::http::Uri) -> Response {
-    let requested_path = uri.path().trim_start_matches('/');
-    let requested_path = if requested_path.is_empty() {
-        "index.html"
-    } else {
-        requested_path
-    };
-    let asset = FRONTEND_ASSETS
-        .get_file(requested_path)
-        .or_else(|| FRONTEND_ASSETS.get_file("index.html"));
-    let Some(asset) = asset else {
-        return (StatusCode::NOT_FOUND, "Not found").into_response();
-    };
-    let content_type = match asset.path().extension().and_then(|value| value.to_str()) {
-        Some("html") => "text/html; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("js") => "text/javascript; charset=utf-8",
-        Some("svg") => "image/svg+xml",
-        Some("json") => "application/json",
-        _ => "application/octet-stream",
-    };
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, content_type)],
-        asset.contents(),
-    )
-        .into_response()
+pub(crate) async fn static_asset(State(state): State<AppState>, uri: axum::http::Uri) -> Response {
+    state.frontend.serve(&uri).await
 }

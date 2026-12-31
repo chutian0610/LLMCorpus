@@ -23,7 +23,7 @@ use llmcorpus_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{envelope, error_response, static_asset};
+use crate::{assets::FrontendAssets, envelope, error_response};
 
 /// The Knowledge Base a setup request bound.
 #[derive(Debug, Clone)]
@@ -41,6 +41,7 @@ pub struct SetupState {
     pub token: String,
     pub daemon_state: PathBuf,
     pub runtime_root: PathBuf,
+    pub frontend: FrontendAssets,
     pub port: u16,
     pub binder: Binder,
 }
@@ -76,6 +77,10 @@ pub fn create_setup_router(state: SetupState) -> Router {
         .fallback(static_asset)
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .with_state(state)
+}
+
+async fn static_asset(State(state): State<SetupState>, uri: axum::http::Uri) -> Response {
+    state.frontend.serve(&uri).await
 }
 
 async fn health() -> &'static str {

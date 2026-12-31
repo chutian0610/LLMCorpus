@@ -95,11 +95,10 @@ async fn run(cli: Option<Command>) -> anyhow::Result<()> {
                 None => llmcorpus_core::default_runtime_home(&path)?,
             };
             initialize_repository(&path, &runtime_home)?;
-            if llmcorpus_server::FRONTEND_ASSETS
-                .get_file("index.html")
-                .is_none()
-            {
-                anyhow::bail!("embedded frontend index is missing");
+            if !llmcorpus_server::assets::FrontendAssets::resolve().is_available() {
+                eprintln!(
+                    "llmcorpus: the frontend bundle is not installed; run 'bash scripts/package.sh' to assemble it"
+                );
             }
             println!("Initialized LLMCorpus at {}", path.display());
         }
@@ -354,6 +353,7 @@ async fn run_setup_daemon() -> anyhow::Result<()> {
             token: setup_token,
             daemon_state: daemon_state.clone(),
             runtime_root: llmcorpus_core::runtime_root()?,
+            frontend: llmcorpus_server::assets::FrontendAssets::resolve(),
             port,
             binder,
         });

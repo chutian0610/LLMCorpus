@@ -35,7 +35,7 @@ This specification covers:
 - Manual Obsidian Markdown ingestion with hash deduplication.
 - Local OpenAI-compatible extraction and Rust `graph-flow` query orchestration.
 - SQLite WAL and SQLite FTS5 as derived indexes.
-- An API-first embedded web frontend and knowledge graph view.
+- An API-first web frontend and knowledge graph view, served from the packaged bundle.
 - Git metadata sync and WebDAV synchronization for immutable Raw artifacts.
 
 ### 1.3 Out of Scope
@@ -236,7 +236,7 @@ setup API.
 - **CON-003**: Stable IDs shall be typed ULIDs with prefixes listed in [4.3](#43-identifier-contract); they shall not be reused or renumbered.
 - **CON-004**: Wiki Pages may be `draft`, `active`, `disputed`, `deprecated`, or `retired`; Assertions may be `candidate`, `hypothesis`, `active`, `disputed`, or `deprecated`; common durable objects may be `active`, `disputed`, `deprecated`, or `retired`; Areas may additionally be `candidate`.
 - **CON-005**: MVP Git remote synchronization shall default to fetch/rebase-safe fast-forward every 15 minutes and shall never automatically push.
-- **CON-006**: The release artifact shall be one Rust binary with embedded frontend assets and embedded SQLite migrations.
+- **CON-006**: The release artifact shall be one installable directory that holds the Rust binary, the frontend bundle, and the embedded SQLite migrations.
 - **CON-007**: MVP shall not support physical deletion of authoritative objects; retirement changes lifecycle and visibility only.
 - **CON-008**: Runtime home shall remain outside Git and shall contain SQLite, blob cache, logs, credentials, model run artifacts, task state, locks, and quarantine blobs.
 - **CON-009**: Rust workspace shall separate `crates/core` and `crates/server`; the frontend shall live under `frontend/`.
@@ -870,7 +870,7 @@ Exit codes:
 
 ### 4.14 Web Frontend Contract
 
-The embedded PWA shall provide MVP views for:
+The PWA shall provide MVP views for:
 
 1. Guided setup when the daemon is unbound: repository path, Git work tree state, local
    model endpoint, and the result of the initialization.
@@ -978,7 +978,7 @@ cargo test --workspace
 cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build
 ```
 
-Release gate additionally runs API, CLI, migration, recovery, and performance tests and produces the single binary with embedded frontend assets. Coverage targets are 80% line coverage for `crates/core`, 70% for `crates/server`, and critical-path coverage rather than a global frontend percentage.
+Release gate additionally runs API, CLI, migration, recovery, and performance tests and produces the installable release artifact with the frontend bundle. Coverage targets are 80% line coverage for `crates/core`, 70% for `crates/server`, and critical-path coverage rather than a global frontend percentage.
 
 ## 7. Rationale & Context
 
@@ -1009,7 +1009,7 @@ Deferred capabilities reduce MVP risk. Vector retrieval, PDF conversion, MCP, cl
 
 - **INF-001**: Local filesystem — Git work tree, stable file watching, atomic rename support, and runtime home.
 - **INF-002**: SQLite with WAL and FTS5 — local derived relational, transactional, and full-text indexes.
-- **INF-003**: Loopback TCP — API and embedded frontend transport.
+- **INF-003**: Loopback TCP — API and frontend transport.
 
 ### Data Dependencies
 
@@ -1020,7 +1020,7 @@ Deferred capabilities reduce MVP risk. Vector retrieval, PDF conversion, MCP, cl
 ### Technology Platform Dependencies
 
 - **PLT-001**: Rust stable toolchain and Tokio runtime for core and daemon execution.
-- **PLT-002**: Axum HTTP runtime for API and embedded static assets.
+- **PLT-002**: Axum HTTP runtime for API and static assets.
 - **PLT-003**: Rust `graph-flow` for stateful Query Agent orchestration, conditional edges, bounded loops, and resume-safe session state.
 - **PLT-004**: TypeScript, Vite, React, TanStack Query, Cytoscape.js, and PWA toolchain for the frontend.
 
@@ -1153,7 +1153,7 @@ Explicit restore is required before inspecting the original bytes locally.
 ### Release Validation
 
 1. `cargo fmt`, `cargo clippy`, `cargo test`, frontend typecheck, frontend tests, and frontend build pass.
-2. Embedded frontend assets load from the single binary.
+2. The packaged release artifact serves the frontend bundle from disk, and the executable carries no copy of it.
 3. Fresh `init`, empty repository `status`, fixture ingestion, promotion, search, graph, query, feedback, restart, and SQLite rebuild pass.
 4. The unbound daemon serves the setup API, the setup API creates and binds a Knowledge
    Base, the bound daemon resumes that Knowledge Base from the binding pointer, and a
@@ -1199,3 +1199,4 @@ Explicit restore is required before inspecting the original bytes locally.
 - `docs/adr/0033-governed-relationship-records-and-bounded-graph.md`
 - `docs/adr/0034-local-device-identity-scopes-raw-restore.md`
 - `docs/adr/0035-guided-first-run-setup-in-the-embedded-web-ui.md`
+- `docs/adr/0036-serve-the-frontend-bundle-from-disk-instead-of-embedding-it.md`

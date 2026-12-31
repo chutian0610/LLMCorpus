@@ -95,7 +95,7 @@ async fn health_is_public_and_status_requires_bearer() {
 }
 
 #[tokio::test]
-async fn authenticated_status_and_embedded_frontend_are_served() {
+async fn authenticated_status_and_the_frontend_shell_are_served() {
     let system = test_system();
     let storage: Arc<dyn RawBlobStorage> = Arc::new(MemoryStorage::new());
     let ingestion = Arc::new(RawIngestionService::new(
@@ -141,9 +141,18 @@ async fn authenticated_status_and_embedded_frontend_are_served() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/html"))
+    );
     let body = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
         .unwrap();
+    // Without an installed bundle the daemon serves the page that explains how to
+    // build one instead of failing to start.
     assert!(String::from_utf8_lossy(&body).contains("LLMCorpus"));
 }
 

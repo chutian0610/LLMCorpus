@@ -21,9 +21,8 @@ any time.
 ## Quick start
 
 ```bash
-# Build (the frontend is embedded in the daemon binary)
-npm ci --prefix frontend && npm run build --prefix frontend
-cargo build --release --locked
+# Build the release artifact (the executable plus the frontend bundle)
+bash scripts/package.sh
 
 # Start the daemon
 ./target/release/llmcorpus
@@ -63,17 +62,19 @@ For installation and operational guidance, see `docs/release.md`.
 The CI gates run the same commands locally:
 
 ```bash
+bash scripts/check.sh
+```
+
+That script runs the same steps as CI:
+
+```bash
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo build --release --workspace --locked
-
-cd frontend
-npm ci
-npm run typecheck
-npm test
-npm run build
+bash scripts/package.sh
+bash scripts/verify-package.sh
 ```
 
-The daemon embeds `frontend/dist`, so build the frontend before the Rust binary and commit the
-generated assets. CI fails when the committed assets do not match a fresh build.
+The frontend bundle is a build output. `scripts/package.sh` builds it and assembles it next to the
+release executable, and the daemon serves it from disk. `frontend/dist` is not tracked, and CI
+fails when it is.

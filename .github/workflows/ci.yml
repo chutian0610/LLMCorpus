@@ -33,14 +33,11 @@ jobs:
       - name: Test
         working-directory: frontend
         run: npm test
-      - name: Build
-        working-directory: frontend
-        run: npm run build
-      - name: The committed frontend assets match the source
+      - name: The frontend bundle is not tracked
         run: |
-          if [ -n "$(git status --porcelain -- frontend/dist)" ]; then
-            echo "frontend/dist is out of date; run 'npm run build' in frontend and commit the result"
-            git status --porcelain -- frontend/dist
+          if git ls-files --error-unmatch frontend/dist > /dev/null 2>&1; then
+            echo "frontend/dist must not be tracked; the daemon serves the bundle from disk"
+            git ls-files frontend/dist
             exit 1
           fi
 
@@ -65,14 +62,13 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-      - name: Build the frontend assets
-        working-directory: frontend
-        run: npm ci && npm run build
       - name: Format
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
-      - name: Build the release binary
-        run: cargo build --release --workspace --locked
+      - name: Package the release artifact
+        run: bash scripts/package.sh
+      - name: Verify the packaged artifact
+        run: bash scripts/verify-package.sh

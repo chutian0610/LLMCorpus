@@ -10,16 +10,24 @@ query, and maintenance), see `docs/usage.md`.
 Build from source with a stable Rust toolchain, Node.js, npm, and Git available:
 
 ```bash
-npm ci --prefix frontend
-npm run build --prefix frontend
-cargo build --release --locked
+bash scripts/package.sh
 ```
 
-The release artifact is the single executable `target/release/llmcorpus`. It embeds the production frontend assets and the SQL schemas; no separate frontend bundle or migration file is required at runtime. For a portable copy, record its SHA-256 checksum before installation:
+The release artifact is the installable directory `target/release`, which holds the executable
+`target/release/llmcorpus` and the frontend bundle in `target/release/frontend/dist`. The
+executable embeds the SQL schemas and the OpenAPI schema; the frontend bundle is served from
+disk. Install by copying the directory. For a portable copy, record the checksum of the
+executable before installation:
 
 ```bash
 shasum -a 256 target/release/llmcorpus
 ```
+
+The daemon resolves the bundle in this order: the `LLMCORPUS_FRONTEND_DIR` environment variable,
+then `frontend/dist` next to the executable, then the repository layout used during development,
+then `frontend/dist` below the working directory. A missing bundle never stops the daemon: the
+API keeps working and the browser receives a page that explains how to build and install the
+bundle.
 
 ## Initialize and run
 

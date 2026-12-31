@@ -7,6 +7,7 @@ use axum::{
     Router,
     http::{Request, StatusCode},
 };
+use llmcorpus_server::assets::FrontendAssets;
 use llmcorpus_server::setup::{Binder, BoundKnowledgeBase, SetupState, create_setup_router};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -35,6 +36,7 @@ fn setup_router(state_root: &Path, bound: Arc<Mutex<Vec<PathBuf>>>) -> Router {
         token: SETUP_TOKEN.to_string(),
         daemon_state,
         runtime_root,
+        frontend: FrontendAssets::resolve(),
         port: 7430,
         binder,
     })

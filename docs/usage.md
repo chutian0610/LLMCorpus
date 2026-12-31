@@ -44,13 +44,18 @@ Two rules govern the whole system:
 ## 3. Build
 
 ```bash
-npm ci --prefix frontend
-npm run build --prefix frontend
-cargo build --release --locked
+bash scripts/package.sh
 ```
 
-The daemon embeds `frontend/dist`, so the frontend must be built before the
-binary. The release artifact is `target/release/llmcorpus`.
+The release artifact is the directory `target/release`: the executable
+`target/release/llmcorpus` and the frontend bundle in
+`target/release/frontend/dist`. The daemon serves the bundle from disk, so the
+two have to stay together; copy the whole directory when you install it.
+
+During development the daemon finds the bundle in the repository instead, so
+`cargo run --bin llmcorpus` works from a checkout that has run
+`npm run build --prefix frontend` at least once. `LLMCORPUS_FRONTEND_DIR`
+overrides the lookup when the bundle lives somewhere else.
 
 ## 4. Create or open a Knowledge Base
 
@@ -142,6 +147,9 @@ the token once; it is the mode-0600 file at `<runtime-home>/api-token`.
 The UI covers Sources, Areas, Disputes, Chunks, Raw evidence, Ingestion tasks,
 Extraction records, Search, Governed answer, Reading views, Candidate relationships,
 Proposals, Quarantine, the Graph, and Sync status.
+
+When the frontend bundle is not installed, the daemon still serves the API and
+the browser shows a page that explains how to build and install the bundle.
 
 ## 8. The daily workflow
 

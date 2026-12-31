@@ -13,8 +13,8 @@ use llmcorpus_core::{
     initialize_repository, render_source_page, render_wiki_page,
 };
 use llmcorpus_server::{
-    AUTHORIZATION_PREFIX, QueryRouterServices, create_router_with_extraction,
-    create_router_with_query,
+    AUTHORIZATION_PREFIX, QueryRouterServices, assets::FrontendAssets,
+    create_router_with_extraction, create_router_with_query,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -357,6 +357,7 @@ fn query_app(
                 Arc::new(TestFeedbackModelClient { candidate: false }),
             )),
         },
+        FrontendAssets::resolve(),
     )
 }
 
@@ -407,6 +408,7 @@ fn feedback_app(system: &TestSystem, token: &str, candidate: bool) -> axum::Rout
                 Arc::new(TestFeedbackModelClient { candidate }),
             )),
         },
+        FrontendAssets::resolve(),
     )
 }
 
