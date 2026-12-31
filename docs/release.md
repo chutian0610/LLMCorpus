@@ -2,6 +2,9 @@
 
 This document describes the MVP release, startup, recovery, safety boundaries, and supported operational limits.
 
+For the end-to-end operating workflow (capture, extraction, proposal review, governed
+query, and maintenance), see `docs/usage.md`.
+
 ## Install
 
 Build from source with a stable Rust toolchain, Node.js, npm, and Git available:
@@ -20,18 +23,23 @@ shasum -a 256 target/release/llmcorpus
 
 ## Initialize and run
 
-The Knowledge Base must be inside an existing Git work tree. Create it, then initialize LLMCorpus:
+The first run happens in the browser. Start the daemon and open the setup page:
+
+```bash
+llmcorpus
+```
+
+The setup page creates the Knowledge Base, initializes its Git work tree, writes
+`llmcorpus.toml`, generates a mode-0600 API token at `<runtime-home>/api-token`, and
+opens the embedded-schema SQLite index. The daemon binds the Knowledge Base in process
+and records the bound path so that the next launch resumes it.
+
+Scripts, CI, and remote starts use the command line instead. The Knowledge Base must be
+inside an existing Git work tree:
 
 ```bash
 git init /path/to/knowledge
 llmcorpus init --path /path/to/knowledge --runtime-home /path/to/runtime
-```
-
-Initialization creates the authority directories, `llmcorpus.toml`, a mode-0600 API token at `<runtime-home>/api-token`, and the embedded-schema SQLite index. Review the configuration before startup.
-
-Run the daemon:
-
-```bash
 export LLMCORPUS_TOKEN="$(cat /path/to/runtime/api-token)"
 llmcorpus daemon --path /path/to/knowledge
 ```
