@@ -281,7 +281,7 @@ crates/server/
 schema_version = 1
 
 [runtime]
-home = "~/.local/state/llmcorpus"
+home = "~/.local/state/llmcorpus/runtimes/knowledge-<path digest>"
 daemon_id = "default"
 api_bind = "127.0.0.1:7430"
 bearer_token_env = "LLMCORPUS_TOKEN"
@@ -348,6 +348,8 @@ enabled = false
 ```
 
 Implementations may add fields but shall reject unknown schema versions. Secret values shall be read from environment variables, not stored in the Git file.
+
+The runtime home of a new Knowledge Base is derived from its repository path, so two Knowledge Bases never share one SQLite index, one API token, and one device identity. The recorded path stays authoritative for an existing Knowledge Base.
 
 ### 4.3 Identifier Contract
 
